@@ -1,0 +1,122 @@
+# @package _global_
+
+defaults:
+  - /dataset@_group_.dl3dv: dl3dv
+  - override /model/encoder: anysplat
+  - override /model/encoder/backbone: croco
+  - override /loss: [mse, lpips, depth_consis] # ablate: opacity loss
+
+wandb:
+  name: dl3dv
+  tags: [dl3dv, 448x448]
+  
+model:
+  encoder:
+    gs_params_head_type: dpt_gs
+    pose_free: true
+    intrinsics_embed_loc: encoder
+    intrinsics_embed_type: token
+    pretrained_weights: ''
+    voxel_size: 0.002
+    pred_pose: true
+    anchor_feat_dim: 128
+    gs_prune: false # ablate: opacity loss
+    pred_head_type: depth
+    freeze_backbone: false
+    distill: true
+    render_conf: false
+    conf_threshold: 0.1
+    freeze_module: patch_embed
+    voxelize: true
+    intermediate_layer_idx: [4, 11, 17, 23]
+    use_extrinsics_injection: false
+    use_intrinsics_injection: false
+    use_intrinsics_fusion: false
+    use_intr_token_concat: false
+    use_ext_token_concat: false
+    use_1024_tgt_extrinsics_projection: false
+    predict_app_embeds: false
+    train_latent_model: false
+    data_appearance: false
+    use_occlusions_masks: false
+    sh_transform_arch: mlp
+    pseudo_albedo_reg: false
+    use_depth_cam_from_distill: false
+    lumigauss_model: false
+    use_lumigauss_reg_loss: false
+    segmentation_mode: none
+    use_final_model: false
+    occlusion_start_step: 0
+
+dataset:
+  dl3dv:
+    input_image_shape: [270, 480]
+    view_sampler:
+
+      num_target_views: 2
+      min_distance_between_context_views: 128
+      max_distance_between_context_views: 1024
+
+      min_gap_multiplier: 3
+      max_gap_multiplier: 5
+    avg_pose: false
+    intr_augment: true
+    normalize_by_pts3d: false
+    rescale_to_1cube: false
+    use_image_from_orig: true
+    use_occlusions_masks: false
+    use_sam_masks: false
+    pseudo_albedo_reg: false
+    use_final_model: false
+
+optimizer:
+  lr: 2e-4
+  warm_up_steps: 1000
+  backbone_lr_multiplier: 0.1
+
+data_loader:
+  train:
+    batch_size: 1 # not used here
+    
+trainer:
+  max_steps: 30000
+  val_check_interval: 500
+  num_nodes: 1
+  accumulate_grad_batches: 1
+  precision: bf16-mixed
+
+checkpointing:
+  load: null
+  every_n_train_steps: 5000
+  save_weights_only: false
+  save_top_k: 5
+  
+train:
+  pose_loss_alpha: 1.0
+  pose_loss_delta: 1.0
+  cxt_depth_weight: 0.0
+  weight_pose: 10.0
+  weight_depth: 1.0
+  weight_normal: 0.0
+  use_occlusions_masks: false
+  use_difix3d: false
+  difix3d_weight_mse: 1.0
+  difix3d_weight_lpips: 0.05
+  temp_save_path: "out"
+  use_final_model: false
+  occlusion_start_step: 0
+
+hydra:
+  run:
+    dir: ""
+
+loss:
+  mse:
+    conf: false
+  lpips:
+    conf: false
+  depth_consis:
+    weight: 0.1
+    loss_type: MSE
+
+

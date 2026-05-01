@@ -1,0 +1,187 @@
+import torch
+from safetensors.torch import save_file
+
+import os
+from pathlib import Path
+import sys
+import json
+import gzip
+import argparse
+import numpy as np
+from PIL import Image
+from moviepy.editor import VideoFileClip
+
+import torch
+import torch.nn as nn
+import torchvision
+from einops import rearrange
+
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from src.evaluation.metrics import compute_lpips, compute_psnr, compute_ssim
+from misc.image_io import save_image, save_interpolated_video
+from src.utils.image import process_image
+
+from src.model.model.anysplat import AnySplat
+from safetensors.torch import load_file
+
+from src.model.encoder.vggt.utils.pose_enc import pose_encoding_to_extri_intri
+from src.model.encoder.anysplat import EncoderAnySplatCfg
+from src.model.decoder.decoder_splatting_cuda import DecoderSplattingCUDACfg
+
+from safetensors.torch import load_file
+
+
+def strip_prefix(state_dict, prefix="model."):
+    """Return a new dict with the prefix removed from all keys."""
+    return {
+        (k[len(prefix):] if k.startswith(prefix) else k): v
+        for k, v in state_dict.items()
+    }
+
+def setup_args():
+    """Set up command-line arguments for the eval NVS script."""
+    parser = argparse.ArgumentParser(description='Test AnySplat on NVS evaluation')
+    parser.add_argument('--data_dir', type=str, required=True, help='Path to NVS dataset')
+    parser.add_argument('--output_path', type=str, default="outputs/nvs-local-test-set-37c", help='Path to output directory')
+    parser.add_argument('--ckpt_path', type=str, default=None, help='Path to checkpoint file')
+    return parser.parse_args()
+
+def compute_metrics(pred_image, image):
+    psnr = compute_psnr(pred_image, image)
+    ssim = compute_ssim(pred_image, image)
+    lpips = compute_lpips(pred_image, image)
+    return psnr, ssim, lpips
+
+def evaluate(args: argparse.Namespace):
+    ckpt_path = args.ckpt_path
+    ckpt = torch.load(ckpt_path, map_location="cuda" if torch.cuda.is_available() else "cpu")
+
+    # If your ckpt has extra keys like 'state_dict', adjust:
+    state_dict = ckpt["state_dict"] if "state_dict" in ckpt else ckpt
+
+    for k, v in state_dict.items():
+        if isinstance(v, torch.Tensor) and not v.is_contiguous():
+            state_dict[k] = v.contiguous()
+
+    save_file(state_dict, os.path.join(os.path.dirname(ckpt_path), "model.safetensors"))
+    print("model.safetensors saved")
+
+    config_path = os.path.join(os.path.dirname(ckpt_path), "config.json")
+    with open(config_path, "r") as f:
+        cfg = json.load(f)
+
+    encoder_cfg = EncoderAnySplatCfg(**cfg["encoder_cfg"])
+    decoder_cfg = DecoderSplattingCUDACfg(**cfg["decoder_cfg"])
+
+    model = AnySplat(encoder_cfg=encoder_cfg, decoder_cfg=decoder_cfg)
+
+    weights_path = os.path.join(os.path.dirname(ckpt_path), "model.safetensors")
+    state_dict = load_file(weights_path)
+    state_dict = strip_prefix(state_dict)
+
+    missing, unexpected = model.load_state_dict(state_dict, strict=False)
+
+    if not missing and not unexpected:
+        print("✅ All weights loaded correctly")
+    else:
+        print("⚠️ Some mismatch in weights")
+        print("Missing keys:", missing)
+        print("Unexpected keys:", unexpected)
+
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model.to(device)
+    model.eval()
+    for param in model.parameters():
+        param.requires_grad = False
+    
+    os.makedirs(args.output_path, exist_ok=True)
+
+    # load images
+    image_folder = args.data_dir
+    from natsort import natsorted, ns
+    image_names = natsorted([os.path.join(image_folder, "images", f) for f in os.listdir(os.path.join(image_folder, "images")) if f.lower().endswith(('.png', '.jpg', '.jpeg'))], key=lambda x: (not os.path.basename(x).startswith('_'), x))
+    mask_names = natsorted([os.path.join(image_folder, "masks", f) for f in os.listdir(os.path.join(image_folder, "masks")) if f.lower().endswith(('.png', '.jpg', '.jpeg', '.JPG'))], key=lambda x: (not os.path.basename(x).startswith('_'), x))
+
+    images = [process_image(img_path) for img_path in image_names]
+    masks = [process_image(mask_path) for mask_path in mask_names]
+    all_indices = [idx for idx, name in enumerate(image_names)]
+
+    ctx_indices = all_indices[:6]
+    tgt_indices = all_indices[6:]
+
+    ctx_images = torch.stack([images[i] for i in ctx_indices], dim=0).unsqueeze(0).to(device)
+    tgt_images = torch.stack([images[i] for i in tgt_indices], dim=0).unsqueeze(0).to(device)
+    masks = torch.stack([masks[i] for i in ctx_indices], dim=0).unsqueeze(0).to(device)
+    ctx_images = (ctx_images+1)*0.5
+    tgt_images = (tgt_images+1)*0.5
+    b, v, _, h, w = tgt_images.shape
+
+    with torch.no_grad():
+        encoder_output = model.encoder(
+            ctx_images,
+            global_step=30000,
+            visualization_dump={},
+            target_lgt_info=tgt_images,
+            interpolate_latent=False,
+            context_images_orig=masks
+        )
+    gaussians, pred_context_pose = encoder_output.gaussians, encoder_output.pred_context_pose
+
+    num_context_view = ctx_images.shape[1]
+    vggt_input_image = torch.cat((ctx_images, tgt_images), dim=1).to(torch.bfloat16)
+    with torch.no_grad(), torch.cuda.amp.autocast(enabled=False, dtype=torch.bfloat16):
+        aggregated_tokens_list, _, _, _ = model.encoder.distill_aggregator(vggt_input_image, intermediate_layer_idx=model.encoder.cfg.intermediate_layer_idx, target_lgt_info=tgt_images)
+    with torch.cuda.amp.autocast(enabled=False, dtype=torch.bfloat16):
+        fp32_tokens = [token.float() for token in aggregated_tokens_list]
+        pred_all_pose_enc = model.encoder.distill_camera_head(fp32_tokens)[-1]
+        pred_all_extrinsic, pred_all_intrinsic = pose_encoding_to_extri_intri(pred_all_pose_enc, vggt_input_image.shape[-2:])
+    extrinsic_padding = torch.tensor([0, 0, 0, 1], device=pred_all_extrinsic.device, dtype=pred_all_extrinsic.dtype).view(1, 1, 1, 4).repeat(b, vggt_input_image.shape[1], 1, 1)
+    pred_all_extrinsic = torch.cat([pred_all_extrinsic, extrinsic_padding], dim=2).inverse()
+
+    pred_all_intrinsic[:, :, 0] = pred_all_intrinsic[:, :, 0] / w
+    pred_all_intrinsic[:, :, 1] = pred_all_intrinsic[:, :, 1] / h
+    pred_all_context_extrinsic, pred_all_target_extrinsic = pred_all_extrinsic[:, :num_context_view], pred_all_extrinsic[:, num_context_view:]
+    pred_all_context_intrinsic, pred_all_target_intrinsic = pred_all_intrinsic[:, :num_context_view], pred_all_intrinsic[:, num_context_view:]
+
+    scale_factor = pred_context_pose['extrinsic'][:, :, :3, 3].mean() / pred_all_context_extrinsic[:, :, :3, 3].mean()
+    scale_factor = 1.00
+    pred_all_target_extrinsic[..., :3, 3] = pred_all_target_extrinsic[..., :3, 3] * scale_factor
+    pred_all_context_extrinsic[..., :3, 3] = pred_all_context_extrinsic[..., :3, 3] * scale_factor
+
+    output = model.decoder.forward(
+        gaussians,
+        pred_all_target_extrinsic,
+        pred_all_target_intrinsic.float(),
+        torch.ones(1, v, device=device) * 0.01,
+        torch.ones(1, v, device=device) * 100,
+        (h, w)
+    )
+
+    output_path_with_filename = os.path.join(args.output_path, "nvs")
+    save_path = output_path_with_filename
+
+    os.makedirs(os.path.join(save_path, "gt"), exist_ok=True)
+    os.makedirs(os.path.join(save_path, "pred"), exist_ok=True)
+
+    # Save using original image names
+    for img_path, gt_image, pred_image in zip(
+        [image_names[i] for i in tgt_indices],
+        tgt_images[0],
+        output.color[0]
+    ):
+        base_name = os.path.basename(img_path)  # e.g., "IMG_1234.png"
+        base_name_noext = os.path.splitext(base_name)[0]
+        save_image(gt_image, os.path.join(save_path, "gt", f"{base_name_noext}.jpg"))
+        save_image(pred_image, os.path.join(save_path, "pred", f"{base_name_noext}.jpg"))
+
+    # compute metrics
+    psnr, ssim, lpips = compute_metrics(output.color[0], tgt_images[0])
+    print(f"PSNR: {psnr.mean():.2f}, SSIM: {ssim.mean():.3f}, LPIPS: {lpips.mean():.3f}")
+
+
+if __name__ == "__main__":
+    args = setup_args()
+    evaluate(args)
+
