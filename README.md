@@ -129,7 +129,7 @@ For multi-node, launch the same entry point under `torchrun` with your usual `--
 - [x] Target-view rendering with PSNR / SSIM / LPIPS
 - [x] Pretrained checkpoint
 - [x] Codebase cleanup
-- [ ] Public release of training code with reproducible recipes & dataset prep scripts
+- [ ] Release of training code
 - [ ] Hugging Face Spaces demo
 
 ## Citation
