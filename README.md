@@ -28,7 +28,7 @@ pip install -r requirements.txt
 
 ## Checkpoints
 
-Download both files from this Google Drive link: **[https://drive.google.com/](https://drive.google.com/)**
+Download both files from this Google Drive link: **[Checkpoint](https://drive.google.com/file/d/1LNK4_NqZOjGw4OKt3cLrsRW0tH-pfnov/view?usp=sharing)**
 
 The drive contains two checkpoints:
 - `model.safetensors` — the GenWildSplat model weights
