@@ -276,13 +276,20 @@ class Aggregator(nn.Module):
         model_channels=32, channel_mult=[1, 2, 4, 4, 8, 16],
         affine_scale=5e-3, light_embed_dim=16
         )
-        state_dict = torch.load("/fs/vulcan-scratch/vinayakg/AnySplat_1/last.pth.tar")['state_dict']
-
-        if any(k.startswith("module.") for k in state_dict.keys()):
-            state_dict = {k.replace("module.", ""): v for k, v in state_dict.items()}
-
-        self.latent_model.load_state_dict(state_dict, strict=False)
-        print("❤️ Latent Model loaded successfully ❤️")
+        # Latent-model init weights. Download from
+        # https://drive.google.com/file/d/1bb4Up7SNZ9lBTku4LGAJe49wE4bEVlBo/view
+        # and place at checkpoint/latent_model.pth.tar (or override with GENWILDSPLAT_LATENT_CKPT).
+        # Used at training time; at inference the weights are overwritten by the GenWildSplat checkpoint.
+        import os as _os
+        latent_ckpt = _os.environ.get("GENWILDSPLAT_LATENT_CKPT", "checkpoint/latent_model.pth.tar")
+        if _os.path.exists(latent_ckpt):
+            state_dict = torch.load(latent_ckpt, map_location="cpu")["state_dict"]
+            if any(k.startswith("module.") for k in state_dict.keys()):
+                state_dict = {k.replace("module.", ""): v for k, v in state_dict.items()}
+            self.latent_model.load_state_dict(state_dict, strict=False)
+            print("❤️ Latent Model loaded successfully ❤️")
+        else:
+            print(f"ℹ️ Latent model init weights not found at {latent_ckpt}; relying on the GenWildSplat checkpoint to populate them.")
             
         if self.use_intrinsics_fusion:
             self.intrinsics_fuser = EfficientIntrinsicFusion(

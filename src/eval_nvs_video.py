@@ -45,7 +45,52 @@ def setup_args():
     parser.add_argument('--data_dir', type=str, required=True, help='Path to NVS dataset')
     parser.add_argument('--output_path', type=str, default="outputs/nvs-local-test-set-37c", help='Path to output directory')
     parser.add_argument('--ckpt_path', type=str, default=None, help='Path to checkpoint file')
+    # SyncFix refinement
+    parser.add_argument('--refine', dest='refine', action='store_true', help='Run SyncFix refinement on the rendered video (default).')
+    parser.add_argument('--no_refine', dest='refine', action='store_false', help='Skip SyncFix refinement.')
+    parser.set_defaults(refine=True)
+    parser.add_argument('--use_ref', dest='use_ref', action='store_true', help='Use reference images for refinement (default).')
+    parser.add_argument('--no_ref', dest='use_ref', action='store_false', help='Run reference-free refinement.')
+    parser.set_defaults(use_ref=True)
+    parser.add_argument('--syncfix_ckpt', type=str, default='SyncFix/checkpoint', help='Path to SyncFix model checkpoint dir.')
+    parser.add_argument('--syncfix_n_per_pass', type=int, default=5, help='SyncFix --n_per_pass.')
+    parser.add_argument('--syncfix_ref_size', type=int, default=6, help='SyncFix --ref_size (only used with --use_ref).')
     return parser.parse_args()
+
+
+def extract_frames(video_path, frames_dir):
+    """Dump every frame of an mp4 to PNGs under frames_dir/."""
+    os.makedirs(frames_dir, exist_ok=True)
+    clip = VideoFileClip(video_path)
+    for i, frame in enumerate(clip.iter_frames()):
+        Image.fromarray(frame).save(os.path.join(frames_dir, f"{i:04d}.png"))
+    clip.close()
+
+
+def run_syncfix_video(args, frames_dir, ref_dir, refined_dir):
+    """Invoke SyncFix/inference_video.py on a folder of rendered frames."""
+    import subprocess
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    script = os.path.join(repo_root, "SyncFix", "inference_video.py")
+    # Pass absolute paths so the SyncFix subprocess (run from any cwd) can find them.
+    frames_dir = os.path.abspath(frames_dir)
+    ref_dir = os.path.abspath(ref_dir)
+    refined_dir = os.path.abspath(refined_dir)
+    syncfix_ckpt = args.syncfix_ckpt if not os.path.exists(args.syncfix_ckpt) else os.path.abspath(args.syncfix_ckpt)
+    cmd = [
+        "python", script,
+        "--input_image", frames_dir,
+        "--model_path", syncfix_ckpt,
+        "--output_dir", refined_dir,
+        "--n_per_pass", str(args.syncfix_n_per_pass),
+        "--video",
+    ]
+    if args.use_ref:
+        cmd += ["--ref_image", ref_dir, "--ref_size", str(args.syncfix_ref_size)]
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.path.join(repo_root, "SyncFix", "src") + os.pathsep + env.get("PYTHONPATH", "")
+    print(f"Running SyncFix refinement: {' '.join(cmd)}")
+    subprocess.run(cmd, check=True, cwd=repo_root, env=env)
 
 def compute_metrics(pred_image, image):
     psnr = compute_psnr(pred_image, image)
@@ -134,12 +179,29 @@ def evaluate(args: argparse.Namespace):
 
     print(f"Saved video: {output_path_with_filename}")
 
-    def save_gif(video_path, gif_path):
-        video = VideoFileClip(video_path)
-        video.write_gif(gif_path)
+    if args.refine:
+        import shutil, gc
+        frames_dir = os.path.join(output_path_with_filename, "interpolate")
+        refined_dir = os.path.join(args.output_path, "refined_video")
+        extract_frames(os.path.join(output_path_with_filename, "rgb.mp4"), frames_dir)
+        ref_dir = os.path.join(args.data_dir, "images")
+        # Free AnySplat GPU memory before launching the SyncFix subprocess —
+        # otherwise SyncFix's VAE encode OOMs on the leftover ~40 GB.
+        del model, gaussians, encoder_output, pred_context_pose
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+            torch.cuda.synchronize()
+        run_syncfix_video(args, frames_dir, ref_dir, refined_dir)
 
-    save_gif(output_path_with_filename + "/rgb.mp4", output_path_with_filename + "/rgb.gif")
-    save_gif(output_path_with_filename + "/depth.mp4", output_path_with_filename + "/depth.gif")
+        # Keep only the refined RGB video and the (unrefined) depth video.
+        final_video = os.path.join(args.output_path, "video.mp4")
+        final_depth = os.path.join(args.output_path, "depth.mp4")
+        shutil.move(os.path.join(refined_dir, "output.mp4"), final_video)
+        shutil.move(os.path.join(output_path_with_filename, "depth.mp4"), final_depth)
+        shutil.rmtree(output_path_with_filename, ignore_errors=True)
+        shutil.rmtree(refined_dir, ignore_errors=True)
+        print(f"Final outputs: {final_video}, {final_depth}")
 
 if __name__ == "__main__":
     args = setup_args()

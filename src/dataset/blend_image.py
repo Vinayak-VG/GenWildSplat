@@ -108,9 +108,9 @@ def blend_objects_single_image(
 # ============================
 if __name__ == "__main__":
     blended_path, mask_path = blend_objects_single_image(
-        bg_path="/fs/vulcan-scratch/vinayakg/AnySplat/test/diffusion-renderer-1/frame_00001.png",
-        output_dir="/fs/vulcan-scratch/vinayakg/AnySplat/test/a",
-        bank_root="/fs/vulcan-scratch/vinayakg/AnySplat/occlusion-modelling/val2017_sam_bank"
+        bg_path="examples/Oidor_Chapel/images/sample.png",
+        output_dir="/tmp/genwildsplat_blend",
+        bank_root="data/occlusion_bank",
     )
 
     print("Returned paths:")

@@ -194,3 +194,7 @@ anysplat_ckpt*
 input_images_*
 tmp_scripts/
 *v2*
+checkpoint/model.safetensors
+checkpoint/yolov8x-seg.pt
+checkpoint/latent_model.pth.tar
+SyncFix/checkpoint

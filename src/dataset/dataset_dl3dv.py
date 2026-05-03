@@ -176,7 +176,10 @@ class DatasetDL3DV(Dataset):
                 elif albedo:
                     file_path = file_path["file_path"].replace("images", "albedo")  #.replace("DL3DV-10K-Test", "DL3DV-10K").replace("DL3DV-10K-DiffusionRenderer", "DL3DV-10K").replace("DL3DV-10K-DiffRendAll", "DL3DV-10K").replace("images", "images_8")  # .replace("images", "albedo") # 
                 elif occlusion:
-                    file_path, mask_path = blend_objects_single_image(file_path["file_path"].replace("images", "images_8"), "/fs/vulcan-scratch/vinayakg/AnySplat/temp", "/fs/vulcan-scratch/vinayakg/AnySplat/occlusion-modelling/val2017_sam_bank")
+                    # Override via GENWILDSPLAT_TEMP_DIR / GENWILDSPLAT_OCCLUSION_BANK env vars.
+                    _temp_dir = os.environ.get("GENWILDSPLAT_TEMP_DIR", "/tmp/genwildsplat_blend")
+                    _bank_dir = os.environ.get("GENWILDSPLAT_OCCLUSION_BANK", "data/occlusion_bank")
+                    file_path, mask_path = blend_objects_single_image(file_path["file_path"].replace("images", "images_8"), _temp_dir, _bank_dir)
                     temp_files.extend([file_path, mask_path])
                 else:
                     file_path = file_path["file_path"].replace("images", "images_8")

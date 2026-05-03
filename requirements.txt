@@ -1,36 +1,71 @@
-numpy==1.25.0
+# === Torch (install separately to pick the right CUDA) ===
+# pip install torch==2.4.0 torchvision==0.19.0 torchaudio==2.4.0 --index-url https://download.pytorch.org/whl/cu124
+torch==2.4.0
+torchvision==0.19.0
+
+# === Numerics / utils ===
+numpy>=1.26,<2.0
+scipy>=1.12.0
 wheel
 tqdm
-lightning
-black
-ruff
-hydra-core
-jaxtyping
-beartype
-wandb
-einops
-colorama
-scikit-image
-colorspacious
+Pillow
+opencv-python==4.9.0.80
+imageio==2.37.2
 matplotlib
-moviepy
-imageio
-timm
-dacite
-lpips
-e3nn
+scikit-image
+scikit-video
+colorspacious
 plyfile
 tabulate
 svg.py
-scikit-video
-opencv-python
-Pillow
-huggingface_hub
-gradio
-xformers==0.0.24
+dacite
+pydantic>=2.6.1
 moviepy==1.0.3
-pydantic
-open3d
-einops
+einops==0.7.0
+kornia==0.8.0
+numba>=0.60.0
+natsort
+
+# === ML / training stack ===
+lightning==2.5.0
+hydra-core
+jaxtyping
+beartype
+wandb==0.16.2
+colorama
+timm==0.9.16
+lpips==0.1.4
+e3nn
+torchmetrics>=1.3.1
+torch-fidelity>=0.3.0
 safetensors
-https://github.com/nerfstudio-project/gsplat/releases/download/v1.4.0/gsplat-1.4.0%2Bpt22cu121-cp310-cp310-linux_x86_64.whl
+huggingface_hub
+tokenizers>=0.15.2
+sentencepiece>=0.2.0
+webdataset>=0.2.86
+
+# === Diffusion / SyncFix-specific ===
+accelerate==1.4.0
+diffusers==0.32.2
+transformers==4.42.3
+peft==0.9.0
+fire>=0.5.0
+
+# === UI / 3D ===
+gradio==5.29.0
+open3d
+
+# === Dev ===
+black==24.2.0
+ruff
+isort==5.13.2
+
+# === Custom CUDA wheels (must match torch+CUDA above) ===
+https://github.com/nerfstudio-project/gsplat/releases/download/v1.5.3/gsplat-1.5.3%2Bpt24cu124-cp310-cp310-linux_x86_64.whl
+
+# torch_scatter — install via PyG's prebuilt wheel index (must match torch+cuda above):
+#   pip install -r requirements.txt --find-links https://data.pyg.org/whl/torch-2.4.0+cu124.html
+torch_scatter==2.1.2
+
+# xformers (required by SyncFix's diffusion stack)
+xformers==0.0.27.post2

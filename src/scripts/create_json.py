@@ -1,7 +1,7 @@
 import os
 import json
 
-def create_index_json(main_folder, selected_folders, output_file="/fs/nexus-projects/genwildsplat/DL3DV-480p/DL3DV-10K-Appearance/test_index.json"):
+def create_index_json(main_folder, selected_folders, output_file="data/DL3DV-10K-Appearance/test_index.json"):
     index_list = []
 
     for parent in selected_folders:
@@ -25,6 +25,6 @@ def create_index_json(main_folder, selected_folders, output_file="/fs/nexus-proj
 
 # Example usage
 if __name__ == "__main__":
-    main_folder = "/fs/nexus-projects/genwildsplat/DL3DV-480p/DL3DV-10K-Appearance"
+    main_folder = os.environ.get("DL3DV_INPUT_DIR", "data/DL3DV-10K-Appearance")
     selected_folders = ["3K"]  # choose only these
     create_index_json(main_folder, selected_folders)

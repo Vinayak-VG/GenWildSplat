@@ -45,7 +45,39 @@ def setup_args():
     parser.add_argument('--data_dir', type=str, required=True, help='Path to NVS dataset')
     parser.add_argument('--output_path', type=str, default="outputs/nvs-local-test-set-37c", help='Path to output directory')
     parser.add_argument('--ckpt_path', type=str, default=None, help='Path to checkpoint file')
+    # SyncFix refinement
+    parser.add_argument('--refine', dest='refine', action='store_true', help='Run SyncFix refinement on the rendered target views (default).')
+    parser.add_argument('--no_refine', dest='refine', action='store_false', help='Skip SyncFix refinement.')
+    parser.set_defaults(refine=True)
+    parser.add_argument('--syncfix_ckpt', type=str, default='SyncFix/checkpoint', help='Path to SyncFix model checkpoint dir.')
+    parser.add_argument('--syncfix_n_per_pass', type=int, default=3, help='SyncFix --n_per_pass.')
+    parser.add_argument('--syncfix_ref_size', type=int, default=5, help='SyncFix --ref_size.')
     return parser.parse_args()
+
+
+def run_syncfix_tgt(args, pred_dir, ref_dir, refined_dir):
+    """Invoke SyncFix/inference.py on the rendered target views (always reference-based)."""
+    import subprocess
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    script = os.path.join(repo_root, "SyncFix", "inference.py")
+    # Pass absolute paths so the SyncFix subprocess (run from any cwd) can find them.
+    pred_dir = os.path.abspath(pred_dir)
+    ref_dir = os.path.abspath(ref_dir)
+    refined_dir = os.path.abspath(refined_dir)
+    syncfix_ckpt = args.syncfix_ckpt if not os.path.exists(args.syncfix_ckpt) else os.path.abspath(args.syncfix_ckpt)
+    cmd = [
+        "python", script,
+        "--input_image", pred_dir,
+        "--ref_image", ref_dir,
+        "--model_path", syncfix_ckpt,
+        "--output_dir", refined_dir,
+        "--n_per_pass", str(args.syncfix_n_per_pass),
+        "--ref_size", str(args.syncfix_ref_size),
+    ]
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.path.join(repo_root, "SyncFix", "src") + os.pathsep + env.get("PYTHONPATH", "")
+    print(f"Running SyncFix refinement: {' '.join(cmd)}")
+    subprocess.run(cmd, check=True, cwd=repo_root, env=env)
 
 def compute_metrics(pred_image, image):
     psnr = compute_psnr(pred_image, image)
@@ -55,17 +87,6 @@ def compute_metrics(pred_image, image):
 
 def evaluate(args: argparse.Namespace):
     ckpt_path = args.ckpt_path
-    ckpt = torch.load(ckpt_path, map_location="cuda" if torch.cuda.is_available() else "cpu")
-
-    # If your ckpt has extra keys like 'state_dict', adjust:
-    state_dict = ckpt["state_dict"] if "state_dict" in ckpt else ckpt
-
-    for k, v in state_dict.items():
-        if isinstance(v, torch.Tensor) and not v.is_contiguous():
-            state_dict[k] = v.contiguous()
-
-    save_file(state_dict, os.path.join(os.path.dirname(ckpt_path), "model.safetensors"))
-    print("model.safetensors saved")
 
     config_path = os.path.join(os.path.dirname(ckpt_path), "config.json")
     with open(config_path, "r") as f:
@@ -179,6 +200,29 @@ def evaluate(args: argparse.Namespace):
     # compute metrics
     psnr, ssim, lpips = compute_metrics(output.color[0], tgt_images[0])
     print(f"PSNR: {psnr.mean():.2f}, SSIM: {ssim.mean():.3f}, LPIPS: {lpips.mean():.3f}")
+
+    if args.refine:
+        import shutil, gc
+        pred_dir = os.path.join(save_path, "pred")
+        ref_dir = os.path.join(args.data_dir, "images")
+        refined_dir = os.path.join(args.output_path, "refined_tgt")
+        # Free AnySplat GPU memory before launching the SyncFix subprocess —
+        # otherwise SyncFix's VAE encode OOMs on the leftover GPU allocation.
+        del model, gaussians, encoder_output, output, pred_context_pose
+        del aggregated_tokens_list, fp32_tokens, pred_all_pose_enc
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+            torch.cuda.synchronize()
+        run_syncfix_tgt(args, pred_dir, ref_dir, refined_dir)
+
+        # Keep only the refined views; drop the intermediate gt/pred dirs.
+        final_dir = os.path.join(args.output_path, "target_views")
+        if os.path.exists(final_dir):
+            shutil.rmtree(final_dir)
+        shutil.move(refined_dir, final_dir)
+        shutil.rmtree(save_path, ignore_errors=True)
+        print(f"Final refined views: {final_dir}")
 
 
 if __name__ == "__main__":

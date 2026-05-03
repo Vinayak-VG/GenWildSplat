@@ -171,7 +171,12 @@ def train(cfg_dict: DictConfig):
 
     model = get_model(cfg.model.encoder, cfg.model.decoder)
 
-    safetensors_path = "/fs/nexus-projects/genwildsplat/.cache/huggingface/hub/models--lhjiang--anysplat/snapshots/d2e8c343672646041ad4ea518184968f94362f01/model.safetensors"
+    # AnySplat init weights. Set ANYSPLAT_INIT_CKPT to a local model.safetensors
+    # to skip the download; otherwise pull from HuggingFace (lhjiang/anysplat).
+    safetensors_path = os.environ.get("ANYSPLAT_INIT_CKPT")
+    if safetensors_path is None:
+        from huggingface_hub import hf_hub_download
+        safetensors_path = hf_hub_download(repo_id="lhjiang/anysplat", filename="model.safetensors")
 
     state_dict = load_file(safetensors_path, device="cuda")
     state_dict = strip_prefix(state_dict, prefix="model.")

@@ -11,8 +11,9 @@ from jaxtyping import Float, Int, UInt8
 from torch import Tensor
 from tqdm import tqdm
 
-INPUT_IMAGE_DIR = Path("/fs/nexus-projects/genwildsplat/DL3DV-480p/DL3DV-10K-Appearance")
-OUTPUT_DIR = Path("/fs/nexus-projects/genwildsplat/DL3DV-480p/DL3DV-10K-Appearance/chunks")
+# Override these via env vars or by editing in place.
+INPUT_IMAGE_DIR = Path(os.environ.get("DL3DV_INPUT_DIR", "data/DL3DV-10K-Appearance"))
+OUTPUT_DIR = Path(os.environ.get("DL3DV_OUTPUT_DIR", "data/DL3DV-10K-Appearance/chunks"))
 
 
 # Target 100 MB per chunk.
