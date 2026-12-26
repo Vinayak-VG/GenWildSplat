@@ -2,8 +2,6 @@ from dataclasses import dataclass
 from typing import Literal
 
 import torch
-from jaxtyping import Float, Int64
-from torch import Tensor
 
 from .view_sampler import ViewSampler
 
@@ -23,10 +21,8 @@ class ViewSamplerBoundedCfg:
     min_gap_multiplier: int
     max_gap_multiplier: int
 
+
 class ViewSamplerBounded(ViewSampler[ViewSamplerBoundedCfg]):
-    def schedule(self, initial: int, final: int) -> int:
-        fraction = self.global_step / self.cfg.warm_up_steps
-        return min(initial + int((final - initial) * fraction), final)
 
     def sample(
         self,
@@ -43,18 +39,6 @@ class ViewSamplerBounded(ViewSampler[ViewSamplerBoundedCfg]):
             # When testing, always use the full gap.
             max_gap = self.cfg.max_distance_between_context_views
             min_gap = self.cfg.max_distance_between_context_views
-        # elif self.cfg.warm_up_steps > 0:
-        #     max_gap = self.schedule(
-        #         self.cfg.initial_max_distance_between_context_views,
-        #         self.cfg.max_distance_between_context_views,
-        #     )
-        #     min_gap = self.schedule(
-        #         self.cfg.initial_min_distance_between_context_views,
-        #         self.cfg.min_distance_between_context_views,
-        #     )
-        # else:
-        #     max_gap = self.cfg.max_distance_between_context_views
-        #     min_gap = self.cfg.min_distance_between_context_views
 
         min_gap, max_gap = self.num_ctxt_gap_mapping[num_context_views]
         max_gap = min(max_gap, num_views-1)

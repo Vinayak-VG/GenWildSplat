@@ -9,10 +9,9 @@
 
 
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
 
-from typing import Optional, Tuple, Union
+from typing import Tuple, Union
 
 
 def get_2d_sincos_pos_embed(embed_dim: int, grid_size: Union[int, Tuple[int, int]], return_grid=False) -> torch.Tensor:

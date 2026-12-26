@@ -1,7 +1,6 @@
 from dataclasses import dataclass
 
 import torch
-from einops import reduce
 from jaxtyping import Float
 from torch import Tensor
 
@@ -9,15 +8,8 @@ from src.dataset.types import BatchedExample
 from src.model.decoder.decoder import DecoderOutput
 from src.model.types import Gaussians
 from .loss import Loss
-from typing import Generic, TypeVar
+from typing import TypeVar
 from dataclasses import fields
-import torch.nn.functional as F
-import sys
-from pytorch3d.loss import chamfer_distance
-import os
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-# from src.loss.depth_anything.dpt import DepthAnything
-from src.misc.utils import vis_depth_map
 
 T_cfg = TypeVar("T_cfg")
 T_wrapper = TypeVar("T_wrapper")
@@ -33,6 +25,7 @@ class LossChamferDistanceCfg:
 @dataclass
 class LossChamferDistanceCfgWrapper:
     chamfer_distance: LossChamferDistanceCfg
+
 
 class LossChamferDistance(Loss[LossChamferDistanceCfg, LossChamferDistanceCfgWrapper]):
     def __init__(self, cfg: T_wrapper) -> None:
@@ -51,7 +44,9 @@ class LossChamferDistance(Loss[LossChamferDistanceCfg, LossChamferDistanceCfgWra
         depth_dict: dict,
         global_step: int,
     ) -> Float[Tensor, ""]:
-        # Scale the depth between the near and far planes.
+        # Imported lazily so pytorch3d is only required when this loss is enabled.
+        from pytorch3d.loss import chamfer_distance
+
         b, v, h, w, _ = depth_dict['distill_infos']['pts_all'].shape
         pred_pts = depth_dict['distill_infos']['pts_all'].flatten(0, 1)
 
@@ -61,8 +56,7 @@ class LossChamferDistance(Loss[LossChamferDistanceCfg, LossChamferDistanceCfgWra
         pred_pts = pred_pts.view(b, v, h, w, -1)
         conf_mask = conf_mask.view(b, v, h, w)
 
-        pts_mask = torch.abs(gaussian_meas[..., -1]) < 1e2 # 
-        # conf_mask = conf_mask & pts_mask
+        pts_mask = torch.abs(gaussian_meas[..., -1]) < 1e2
         
         cd_losses = 0.0
         for b_idx in range(b):

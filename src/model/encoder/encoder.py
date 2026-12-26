@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from src.dataset.types import BatchedViews, DataShim
 from ..types import Gaussians
 from jaxtyping import Float
-from torch import Tensor, nn
+from torch import Tensor
 
 T = TypeVar("T")
 

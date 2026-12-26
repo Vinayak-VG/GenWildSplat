@@ -4,16 +4,11 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-
-import torch
 import torch.nn as nn
-import torch.nn.functional as F
 from functools import partial
 from typing import Callable
 import collections
-from torch import Tensor
 from itertools import repeat
-
 
 # From PyTorch internals
 def _ntuple(n):
@@ -31,7 +26,6 @@ def exists(val):
 
 def default(val, d):
     return val if exists(val) else d
-
 
 to_2tuple = _ntuple(2)
 
@@ -169,12 +163,10 @@ class AttnBlock(nn.Module):
 
     def forward(self, x, mask=None):
         # Prepare the mask for PyTorch's attention (it expects a different format)
-        # attn_mask = mask if mask is not None else None
         # Normalize before attention
         x = self.norm1(x)
 
         # PyTorch's MultiheadAttention returns attn_output, attn_output_weights
-        # attn_output, _ = self.attn(x, x, x, attn_mask=attn_mask)
 
         attn_output, _ = self.attn(x, x, x)
 

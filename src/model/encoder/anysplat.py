@@ -3,145 +3,44 @@ import copy
 # VGGT parts
 import os
 import sys
-from copy import deepcopy
 from dataclasses import dataclass
-from tkinter import Image
 from typing import List, Literal, Optional
 
 import torch
-import torch.nn.functional as F
-import torchvision
 from einops import rearrange
-from huggingface_hub import PyTorchModelHubMixin
 from jaxtyping import Float
-from src.dataset.shims.bounds_shim import apply_bounds_shim
 from src.dataset.shims.normalize_shim import apply_normalize_shim
-from src.dataset.shims.patch_shim import apply_patch_shim
 from src.dataset.types import BatchedExample, DataShim
-from src.geometry.projection import sample_image_grid
 
 from src.model.encoder.heads.vggt_dpt_gs_head import VGGT_DPT_GS_Head
 from src.model.encoder.vggt.utils.geometry import (
     batchify_unproject_depth_map_to_point_map,
-    unproject_depth_map_to_point_map,
 )
 from src.model.encoder.vggt.utils.pose_enc import pose_encoding_to_extri_intri
-from src.utils.geometry import get_rel_pos  # used for model hub
 from torch import nn, Tensor
 from torch_scatter import scatter_add, scatter_max
 
 from ..types import Gaussians
-from .backbone import Backbone, BackboneCfg, get_backbone
+from .backbone import BackboneCfg
 
-from .backbone.croco.misc import transpose_to_landscape
 from .common.gaussian_adapter import (
     GaussianAdapter,
     GaussianAdapterCfg,
     UnifiedGaussianAdapter,
 )
-from src.misc.image_io import prep_image
 from .encoder import Encoder, EncoderOutput
-from .heads import head_factory
 from .visualization.encoder_visualizer_epipolar_cfg import EncoderVisualizerEpipolarCfg
 
 root_path = os.path.abspath(".")
 sys.path.append(root_path)
 
-from src.model.encoder.heads.head_modules import TransformerBlockSelfAttn
 
-from src.model.encoder.vggt.heads.dpt_head import DPTHead
-from src.model.encoder.vggt.layers.mlp import Mlp
 from src.model.encoder.vggt.models.vggt import VGGT
 
 from src.model.encoder.segmentation_model import BinarySegmentationModel
 
 inf = float("inf")
 
-import matplotlib.pyplot as plt
-import numpy as np
-
-def plot_extrinsics_topdown(extr_da3, extr_vggt, save_path="extrinsics_topdown.png"):
-    """
-    Top-down (X-Z plane) plot of camera positions and viewing directions.
-    extr_da3:  (B, V, 3, 4) tensor — w2c format
-    extr_vggt: (B, V, 3, 4) tensor — w2c format
-    """
-    fig, axes = plt.subplots(1, 2, figsize=(14, 6))
-
-    for ax, extr, title in zip(axes, [extr_da3, extr_vggt], ["DA3", "VGGT"]):
-        # Take first batch element
-        E = extr[0].detach().cpu().float()  # (V, 3, 4)
-        R = E[:, :3, :3]  # (V, 3, 3)
-        t = E[:, :3, 3]   # (V, 3)
-
-        # Camera center in world coords: C = -R^T @ t
-        cam_centers = -torch.bmm(R.transpose(1, 2), t.unsqueeze(-1)).squeeze(-1).numpy()  # (V, 3)
-
-        # Viewing direction in world coords: z-axis of camera = R^T @ [0,0,1]
-        z_axis = torch.tensor([0.0, 0.0, 1.0]).unsqueeze(0).expand(E.shape[0], -1)  # (V, 3)
-        view_dirs = torch.bmm(R.transpose(1, 2), z_axis.unsqueeze(-1)).squeeze(-1).numpy()
-
-        # Top-down: X-Z plane
-        xs, zs = cam_centers[:, 0], cam_centers[:, 2]
-        dx, dz = view_dirs[:, 0], view_dirs[:, 2]
-
-        ax.scatter(xs, zs, c=np.arange(len(xs)), cmap="viridis", s=60, zorder=5, edgecolors="k", linewidths=0.5)
-        arrow_scale = 0.15 * max(xs.ptp(), zs.ptp(), 1e-6)
-        for i in range(len(xs)):
-            ax.annotate("", xy=(xs[i] + dx[i] * arrow_scale, zs[i] + dz[i] * arrow_scale),
-                         xytext=(xs[i], zs[i]),
-                         arrowprops=dict(arrowstyle="->", color="red", lw=1.2))
-            ax.text(xs[i], zs[i], f" {i}", fontsize=7, ha="left", va="bottom")
-
-        ax.set_xlabel("X (world)")
-        ax.set_ylabel("Z (world)")
-        ax.set_title(f"{title} — Top-Down Camera Positions")
-        ax.set_aspect("equal")
-        ax.grid(True, alpha=0.3)
-
-    plt.tight_layout()
-    plt.savefig(save_path, dpi=150, bbox_inches="tight")
-    plt.close()
-    print(f"Saved extrinsics plot to {save_path}")
-
-
-def plot_intrinsics(intr_da3, intr_vggt, save_path="intrinsics_comparison.png"):
-    """
-    Plot fx, fy, cx, cy vs view index for both methods.
-    intr_da3:  (B, V, 3, 3) tensor
-    intr_vggt: (B, V, 3, 3) tensor
-    """
-    fig, axes = plt.subplots(2, 2, figsize=(12, 8))
-
-    K_da3 = intr_da3[0].detach().cpu().float().numpy()   # (V, 3, 3)
-    K_vggt = intr_vggt[0].detach().cpu().float().numpy()
-
-    V = K_da3.shape[0]
-    views = np.arange(V)
-
-    params = [
-        ("fx", lambda K: K[:, 0, 0]),
-        ("fy", lambda K: K[:, 1, 1]),
-        ("cx", lambda K: K[:, 0, 2]),
-        ("cy", lambda K: K[:, 1, 2]),
-    ]
-
-    for ax, (name, extract_fn) in zip(axes.flat, params):
-        vals_da3 = extract_fn(K_da3)
-        vals_vggt = extract_fn(K_vggt)
-
-        ax.plot(views, vals_da3, "o-", label="DA3", markersize=4, linewidth=1.5)
-        ax.plot(views, vals_vggt, "s--", label="VGGT", markersize=4, linewidth=1.5)
-        ax.set_xlabel("View Index")
-        ax.set_ylabel(name)
-        ax.set_title(f"{name} vs View")
-        ax.legend()
-        ax.grid(True, alpha=0.3)
-
-    plt.tight_layout()
-    plt.savefig(save_path, dpi=150, bbox_inches="tight")
-    plt.close()
-    print(f"Saved intrinsics plot to {save_path}")
 
 
 @dataclass
@@ -225,12 +124,6 @@ class EncoderAnySplatCfg:
     segmentation_mode: str = "None" # options: "none", "single", "multi"
     occlusion_start_step: int = 0
     
-def rearrange_head(feat, patch_size, H, W):
-    B = feat.shape[0]
-    feat = feat.transpose(-1, -2).view(B, -1, H // patch_size, W // patch_size)
-    feat = F.pixel_shuffle(feat, patch_size)  # B,D,H,W
-    feat = rearrange(feat, "b d h w -> b (h w) d")
-    return feat
 
 
 class EncoderAnySplat(Encoder[EncoderAnySplatCfg]):
@@ -351,51 +244,6 @@ class EncoderAnySplat(Encoder[EncoderAnySplatCfg]):
         # Map the probability density to an opacity.
         return 0.5 * (1 - (1 - pdf) ** exponent + pdf ** (1 / exponent))
 
-    def normalize_pts3d(self, pts3ds, valid_masks, original_extrinsics=None):
-        # normalize pts_all
-        B = pts3ds.shape[0]
-        pts3d_norms = []
-        scale_factors = []
-        for bs in range(B):
-            pts3d, valid_mask = pts3ds[bs], valid_masks[bs]
-            if original_extrinsics is not None:
-                camera_c2w = original_extrinsics[bs]
-                first_camera_w2c = (
-                    camera_c2w[0].inverse().unsqueeze(0).repeat(pts3d.shape[0], 1, 1)
-                )
-
-                pts3d_homo = torch.cat(
-                    [pts3d, torch.ones_like(pts3d[:, :, :, :1])], dim=-1
-                )
-                transformed_pts3d = torch.bmm(
-                    first_camera_w2c, pts3d_homo.flatten(1, 2).transpose(1, 2)
-                ).transpose(1, 2)[..., :3]
-                scene_scale = torch.norm(
-                    transformed_pts3d.flatten(0, 1)[valid_mask.flatten(0, 2).bool()],
-                    dim=-1,
-                ).mean()
-            else:
-                transformed_pts3d = pts3d[valid_mask]
-                dis = transformed_pts3d.norm(dim=-1)
-                scene_scale = dis.mean().clip(min=1e-8)
-            # pts3d_norm[bs] = pts3d[bs] / scene_scale
-            pts3d_norms.append(pts3d / scene_scale)
-            scale_factors.append(scene_scale)
-        return torch.stack(pts3d_norms, dim=0), torch.stack(scale_factors, dim=0)
-
-    def align_pts_all_with_pts3d(
-        self, pts_all, pts3d, valid_mask, original_extrinsics=None
-    ):
-        # align pts_all with pts3d
-        B = pts_all.shape[0]
-
-        # follow vggt's normalization implementation
-        pts3d_norm, scale_factor = self.normalize_pts3d(
-            pts3d, valid_mask, original_extrinsics
-        )  # check if this is correct
-        pts_all = pts_all * scale_factor.view(B, 1, 1, 1, 1)
-
-        return pts_all
 
     def pad_tensor_list(self, tensor_list, pad_shape, value=0.0):
         padded = []
@@ -460,6 +308,8 @@ class EncoderAnySplat(Encoder[EncoderAnySplatCfg]):
         device = image.device
         b, v, _, h, w = image.shape
         distill_infos = {}
+
+        # 1. Frozen VGGT copy: predicts the cameras, depth and point map used as pseudo ground truth.
         if self.distill:
             distill_image = image.clone().detach()
             for module in [
@@ -525,6 +375,7 @@ class EncoderAnySplat(Encoder[EncoderAnySplatCfg]):
                 del distill_depth_map, distill_depth_conf, distill_image
                 torch.cuda.empty_cache()
 
+        # 2. Trainable aggregator: image tokens plus the lighting/appearance latents of target_lgt_info.
         with torch.amp.autocast("cuda", enabled=True, dtype=torch.bfloat16):
             aggregated_tokens_list, patch_start_idx, context_gt_lgt_embeds, intr_extr_fused = self.aggregator(
                 image.to(torch.bfloat16),
@@ -534,6 +385,7 @@ class EncoderAnySplat(Encoder[EncoderAnySplatCfg]):
                 interpolate_latent=interpolate_latent,
             )
             
+        # 3. Geometry: take it from the frozen copy, or predict it with the trainable heads.
         with torch.amp.autocast("cuda", enabled=False):
             if self.use_depth_cam_from_distill:
                 pts_all = distill_infos["pts_all"]
@@ -577,11 +429,11 @@ class EncoderAnySplat(Encoder[EncoderAnySplatCfg]):
                 else:
                     conf_valid_mask = torch.ones_like(depth_conf, dtype=torch.bool)
 
+        # 4. Mask out transient objects so they do not contribute image features.
         if global_step > self.occlusion_start_step:
             if self.segmentation_mode in ["single", "multi"]:
                 segmentation_map_logits = self.segmentation_model(image.permute(0, 1, 3, 4, 2))
                 segmentation_map_logits = segmentation_map_logits.permute(0, 1, 4, 2, 3)  # B, V, 1, H, W
-                # write code to visualise segmentation map here not in visualization dump
                 segmentation_map = (segmentation_map_logits > 0.75).float() if segmentation_map_logits is not None else None
                 segmentation_map = segmentation_map.repeat(1, 1, 3, 1, 1)  # B, V, 3, H, W
                 segmentation_map_logits = segmentation_map_logits.repeat(1, 1, 3, 1, 1)  # B, V, 3, H, W
@@ -609,6 +461,7 @@ class EncoderAnySplat(Encoder[EncoderAnySplatCfg]):
             use_seg_map = False
             segmentation_map_logits = None
 
+        # 5. Per-pixel raw Gaussian parameters (+ confidence in the last channel).
         with torch.amp.autocast("cuda", enabled=False):
             if self.lumigauss_model:
                 out = self.gaussian_param_head(
@@ -637,6 +490,7 @@ class EncoderAnySplat(Encoder[EncoderAnySplatCfg]):
 
         anchor_feats, conf = out[:, :, : self.raw_gs_dim], out[:, :, self.raw_gs_dim]
 
+        # 6. Merge the per-pixel Gaussians that fall into the same voxel.
         neural_feats_list, neural_pts_list = [], []
         if self.cfg.voxelize:
             for b_i in range(b):

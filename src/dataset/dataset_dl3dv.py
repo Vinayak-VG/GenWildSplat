@@ -2,19 +2,17 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 from dataclasses import dataclass
 from functools import cached_property
-from io import BytesIO
 from pathlib import Path
 from typing import Literal
 import os
 import numpy as np
 import torch
 import torchvision.transforms as tf
-from einops import rearrange, repeat
-from jaxtyping import Float, UInt8
+from einops import repeat
+from jaxtyping import Float
 from PIL import Image
 from torch import Tensor
 from torch.utils.data import Dataset
-import torch.nn.functional as F
 
 from ..geometry.projection import get_fov
 from .dataset import DatasetCfgCommon
@@ -24,6 +22,7 @@ from .types import Stage
 from .view_sampler import ViewSampler
 from ..misc.cam_utils import camera_normalization
 from .blend_image import blend_objects_single_image
+
 
 @dataclass
 class DatasetDl3dvCfg(DatasetCfgCommon):
@@ -47,10 +46,10 @@ class DatasetDl3dvCfg(DatasetCfgCommon):
     pseudo_albedo_reg: bool
     use_final_model: bool
 
+
 @dataclass
 class DatasetDL3DVCfgWrapper:
     dl3dv: DatasetDl3dvCfg
-
 
 
 class DatasetDL3DV(Dataset):
@@ -164,8 +163,6 @@ class DatasetDL3DV(Dataset):
                 mask_with_idx = []
 
             for idx, file_path in enumerate(frames):
-                # if self.cfg.use_sam_masks and mask:
-                #     file_path = file_path["file_path"].replace("images", "yolo-masks")
                 if self.cfg.pseudo_albedo_reg and mask:
                     # Use original clean image for pseudo albedo regularization
                     file_path = file_path["file_path"].replace("DL3DV-10K-Test", "DL3DV-10K").replace("DL3DV-10K-Test", "DL3DV-10K").replace("DL3DV-10K-DiffusionRenderer", "DL3DV-10K").replace("DL3DV-10K-DiffRendAll", "DL3DV-10K").replace("images", "images_8")
@@ -174,7 +171,7 @@ class DatasetDL3DV(Dataset):
                 elif oth_fldr:
                     file_path = file_path["file_path"].replace("DL3DV-10K-Occlusion", "DL3DV-10K").replace("DL3DV-10K-Subset-Occlusion", "DL3DV-10K").replace("images", "images_8")
                 elif albedo:
-                    file_path = file_path["file_path"].replace("images", "albedo")  #.replace("DL3DV-10K-Test", "DL3DV-10K").replace("DL3DV-10K-DiffusionRenderer", "DL3DV-10K").replace("DL3DV-10K-DiffRendAll", "DL3DV-10K").replace("images", "images_8")  # .replace("images", "albedo") # 
+                    file_path = file_path["file_path"].replace("images", "albedo")
                 elif occlusion:
                     # Override via GENWILDSPLAT_TEMP_DIR / GENWILDSPLAT_OCCLUSION_BANK env vars.
                     _temp_dir = os.environ.get("GENWILDSPLAT_TEMP_DIR", "/tmp/genwildsplat_blend")
@@ -204,8 +201,6 @@ class DatasetDL3DV(Dataset):
                             ),
                         )
                     )
-
-                
 
             # Pre-allocate list with correct size to maintain order
             torch_images = [None] * len(frames)
@@ -316,14 +311,13 @@ class DatasetDL3DV(Dataset):
             else:
                 context_images_oth_fldr = self.load_frames(input_frames_orig, albedo=True)
                 target_images_oth_fldr = self.load_frames(target_frame_orig, albedo=True)
-                # context_images_oth_fldr = None
-                # target_images_oth_fldr = None
         else:
             context_images_orig = None
             target_images_orig = None
             context_images_oth_fldr = None
             target_images_oth_fldr = None
         
+        # Paste random objects onto clean images to synthesize transient occluders + masks.
         if self.cfg.use_final_model:
             context_occlusion_images, context_occlusion_masks = self.load_frames(input_frames, occlusion=True)
             target_occlusion_images, target_occlusion_masks = self.load_frames(target_frame, occlusion=True)
@@ -379,7 +373,6 @@ class DatasetDL3DV(Dataset):
                     "near": self.get_bound("near", len(context_indices)) / scale,
                     "far": self.get_bound("far", len(context_indices)) / scale,
                     "index": context_indices,
-                    # "overlap": overlap,
                 },
                 "target": {
                     "extrinsics": extrinsics[target_indices],
@@ -410,7 +403,6 @@ class DatasetDL3DV(Dataset):
                     "near": self.get_bound("near", len(context_indices)) / scale,
                     "far": self.get_bound("far", len(context_indices)) / scale,
                     "index": context_indices,
-                    # "overlap": overlap,
                 },
                 "target": {
                     "extrinsics": extrinsics[target_indices],
@@ -485,36 +477,6 @@ class DatasetDL3DV(Dataset):
             print(f"Error: {e}")
             index = np.random.randint(len(self))
             return self.__getitem__((index, num_context_views, patchsize_h))
-
-    def convert_poses(
-        self,
-        poses,
-    ):
-        b, _ = poses.shape
-
-        # Convert the intrinsics to a 3x3 normalized K matrix.
-        intrinsics = torch.eye(3, dtype=torch.float32)
-        intrinsics = repeat(intrinsics, "h w -> b h w", b=b).clone()
-        fx, fy, cx, cy = poses[:, :4].T
-        intrinsics[:, 0, 0] = fx
-        intrinsics[:, 1, 1] = fy
-        intrinsics[:, 0, 2] = cx
-        intrinsics[:, 1, 2] = cy
-        
-        # Convert the extrinsics to a 4x4 OpenCV-style W2C matrix.
-        w2c = repeat(torch.eye(4, dtype=torch.float32), "h w -> b h w", b=b).clone()
-        w2c[:, :3] = rearrange(poses[:, 6:], "b (h w) -> b h w", h=3, w=4)
-        return w2c.inverse(), intrinsics
-
-    def convert_images(
-        self,
-        images: list[UInt8[Tensor, "..."]],
-    ):
-        torch_images = []
-        for image in images:
-            image = Image.open(BytesIO(image.numpy().tobytes()))
-            torch_images.append(self.to_tensor(image))
-        return torch.stack(torch_images)
 
     def get_bound(
         self,

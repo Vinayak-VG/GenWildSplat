@@ -1,7 +1,6 @@
 import json
 from dataclasses import dataclass
 from functools import cached_property
-from io import BytesIO
 from pathlib import Path
 import random
 from typing import Literal
@@ -10,14 +9,12 @@ import cv2
 import numpy as np
 import torch
 import torchvision.transforms as tf
-from einops import rearrange, repeat
-from jaxtyping import Float, UInt8
+from einops import repeat
+from jaxtyping import Float
 from PIL import Image
-import torchvision
 from torch import Tensor
 from torch.utils.data import Dataset
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import copy
 from .shims.geometry_shim import depthmap_to_absolute_camera_coordinates
 
 from .shims.load_shim import imread_cv2
@@ -29,6 +26,7 @@ from .shims.crop_shim import apply_crop_shim
 from .types import Stage
 from .view_sampler import ViewSampler
 from ..misc.cam_utils import camera_normalization
+
 
 @dataclass
 class DatasetScannetppCfg(DatasetCfgCommon):
@@ -46,6 +44,7 @@ class DatasetScannetppCfg(DatasetCfgCommon):
     make_baseline_1: bool
     rescale_to_1cube: bool
     normalize_by_pts3d: bool
+
 
 @dataclass
 class DatasetScannetppCfgWrapper:
@@ -103,9 +102,6 @@ class DatasetScannetpp(Dataset):
                 self.scene_ids[index] = scene_id
                 index += 1
         
-        # if self.stage != "train":
-        #     self.scene_ids = self.scene_ids 
-        #     random.shuffle(self.scene_ids)
         print(f"Scannetpp: {self.stage}: loaded {len(self.scene_ids)} scenes")
         
     def shuffle(self, lst: list) -> list:
@@ -184,10 +180,7 @@ class DatasetScannetpp(Dataset):
             torch_depths.append(torch.from_numpy(depthmap))
         return torch.stack(torch_depths) # [N, H, W]
 
-
     def getitem(self, index: int, num_context_views: int, patchsize: tuple) -> dict:
-        # import time
-        # start_time = time.time()
 
         scene = self.scene_ids[index]
         example = self.scenes[scene]
@@ -357,8 +350,7 @@ class DatasetScannetpp(Dataset):
             example[key]["valid_mask"] = (torch.ones_like(example[key]["valid_mask"]) * -1).type(torch.int32)
         
         return example
-    
-        
+
     def __getitem__(self, index_tuple: tuple) -> dict:
         index, num_context_views, patchsize_h = index_tuple
         # generate a random patch size
@@ -369,39 +361,6 @@ class DatasetScannetpp(Dataset):
             print(f"Error: {e}")
             index = np.random.randint(len(self))
             return self.__getitem__((index, num_context_views, patchsize_h))
-
-    def convert_poses(
-        self,
-        poses: Float[Tensor, "batch 18"],
-    ) -> tuple[
-        Float[Tensor, "batch 4 4"],  # extrinsics
-        Float[Tensor, "batch 3 3"],  # intrinsics
-    ]:
-        b, _ = poses.shape
-
-        # Convert the intrinsics to a 3x3 normalized K matrix.
-        intrinsics = torch.eye(3, dtype=torch.float32)
-        intrinsics = repeat(intrinsics, "h w -> b h w", b=b).clone()
-        fx, fy, cx, cy = poses[:, :4].T
-        intrinsics[:, 0, 0] = fx
-        intrinsics[:, 1, 1] = fy
-        intrinsics[:, 0, 2] = cx
-        intrinsics[:, 1, 2] = cy
-        
-        # Convert the extrinsics to a 4x4 OpenCV-style W2C matrix.
-        w2c = repeat(torch.eye(4, dtype=torch.float32), "h w -> b h w", b=b).clone()
-        w2c[:, :3] = rearrange(poses[:, 6:], "b (h w) -> b h w", h=3, w=4)
-        return w2c.inverse(), intrinsics
-
-    def convert_images(
-        self,
-        images: list[UInt8[Tensor, "..."]],
-    ) -> Float[Tensor, "batch 3 height width"]:
-        torch_images = []
-        for image in images:
-            image = Image.open(BytesIO(image.numpy().tobytes()))
-            torch_images.append(self.to_tensor(image))
-        return torch.stack(torch_images)
 
     def get_bound(
         self,

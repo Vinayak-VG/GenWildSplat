@@ -1,7 +1,6 @@
 from dataclasses import dataclass
 
 import torch
-from einops import reduce
 from jaxtyping import Float
 from torch import Tensor
 
@@ -9,14 +8,12 @@ from src.dataset.types import BatchedExample
 from src.model.decoder.decoder import DecoderOutput
 from src.model.types import Gaussians
 from .loss import Loss
-from typing import Generic, TypeVar
+from typing import TypeVar
 from dataclasses import fields
 import torch.nn.functional as F
 import sys
 import os
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-# from src.loss.depth_anything.dpt import DepthAnything
-from src.misc.utils import vis_depth_map
 
 T_cfg = TypeVar("T_cfg")
 T_wrapper = TypeVar("T_wrapper")
@@ -95,7 +92,6 @@ class LossDepth(Loss[LossDepthCfg, LossDepthCfgWrapper]):
         depth_conf = depth_conf.flatten(0, 1).flatten(1, 2) # (B * V)
         
         return cxt_depth_weight * (self.smooth_l1_loss(context_output*depth_conf, da_output*depth_conf, reduction='none') - alpha * torch.log(depth_conf)).mean()
-    
 
     def forward(
         self,
@@ -113,6 +109,5 @@ class LossDepth(Loss[LossDepthCfg, LossDepthCfgWrapper]):
 
         disp_gs = 1.0 / prediction.depth.flatten(0, 1).clamp(1e-3).float()
         gs_output = self.disp_rescale(disp_gs)
-
 
         return self.cfg.weight * torch.nan_to_num(F.smooth_l1_loss(da_output, gs_output), nan=0.0)

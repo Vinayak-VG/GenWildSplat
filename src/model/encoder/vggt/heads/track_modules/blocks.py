@@ -4,7 +4,6 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-
 # Modified from https://github.com/facebookresearch/co-tracker/
 
 import math
@@ -13,7 +12,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from .utils import bilinear_sampler
-from .modules import Mlp, AttnBlock, CrossAttnBlock, ResidualBlock
+from .modules import AttnBlock, CrossAttnBlock
 
 
 class EfficientUpdateFormer(nn.Module):

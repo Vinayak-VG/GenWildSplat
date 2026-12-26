@@ -54,10 +54,6 @@ def reg_dense_depth(xyz, mode):
         if not no_bounds:
             exp_d = exp_d.clip(min=vmin, max=vmax)
         xyz = xyz * exp_d
-        # if not no_bounds:
-        #     # xyz = xyz.clip(min=vmin, max=vmax)
-        #     depth = xyz.clone()[..., 2].clip(min=vmin, max=vmax)
-        #     xyz = torch.cat([xyz[..., :2], depth.unsqueeze(-1)], dim=-1)
         return xyz
 
     raise ValueError(f'bad {mode=}')

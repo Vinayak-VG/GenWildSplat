@@ -1,9 +1,8 @@
 import torch
 import torch.nn as nn
-from copy import copy, deepcopy
 
-from src.model.encoder.vggt.utils.pose_enc import pose_encoding_to_extri_intri
 from src.model.encoder.vggt.utils.rotation import mat_to_quat
+
 
 def extri_intri_to_pose_encoding(
     extrinsics,
@@ -49,9 +48,6 @@ def extri_intri_to_pose_encoding(
         
         quat = mat_to_quat(R)
         # Note the order of h and w here
-        # H, W = image_size_hw
-        # fov_h = 2 * torch.atan((H / 2) / intrinsics[..., 1, 1])
-        # fov_w = 2 * torch.atan((W / 2) / intrinsics[..., 0, 0])
         fov_h = 2 * torch.atan(0.5 / intrinsics[..., 1, 1])
         fov_w = 2 * torch.atan(0.5 / intrinsics[..., 0, 0])
         pose_encoding = torch.cat([T, quat, fov_h[..., None], fov_w[..., None]], dim=-1).float()
@@ -60,12 +56,14 @@ def extri_intri_to_pose_encoding(
 
     return pose_encoding
 
+
 def huber_loss(x, y, delta=1.0):
     """Calculate element-wise Huber loss between x and y"""
     diff = x - y
     abs_diff = diff.abs()
     flag = (abs_diff <= delta).to(diff.dtype)
     return flag * 0.5 * diff**2 + (1 - flag) * delta * (abs_diff - 0.5 * delta)
+
 
 class HuberLoss(nn.Module):
     def __init__(self, alpha=1.0, delta=1.0, gamma=0.6, weight_T=1.0, weight_R=1.0, weight_fl=0.5):
@@ -138,34 +136,6 @@ class HuberLoss(nn.Module):
             "loss_R": loss_R,
             "loss_fl": loss_fl
         }
-
-        # with torch.no_grad():
-        #     # compute auc
-        #     last_pred_pose_enc = pred_pose_enc_list[-1]
-            
-        #     last_pred_extrinsic, _ = pose_encoding_to_extri_intri(last_pred_pose_enc.detach(), image_size_hw, pose_encoding_type='absT_quaR_FoV', build_intrinsics=False)
-
-        #     rel_rangle_deg, rel_tangle_deg = camera_to_rel_deg(last_pred_extrinsic.float(), context_extrinsics.float(), context_extrinsics.device)
-
-        #     if rel_rangle_deg.numel() == 0 and rel_tangle_deg.numel() == 0:
-        #         rel_rangle_deg = torch.FloatTensor([0]).to(context_extrinsics.device).to(context_extrinsics.dtype)
-        #         rel_tangle_deg = torch.FloatTensor([0]).to(context_extrinsics.device).to(context_extrinsics.dtype)
-
-        #     thresholds = [5, 15]
-        #     for threshold in thresholds:
-        #         loss_dict[f"Rac_{threshold}"] = (rel_rangle_deg < threshold).float().mean()
-        #         loss_dict[f"Tac_{threshold}"] = (rel_tangle_deg < threshold).float().mean()
-
-        #     _, normalized_histogram = calculate_auc(
-        #         rel_rangle_deg, rel_tangle_deg, max_threshold=30, return_list=True
-        #     )
-
-        #     auc_thresholds = [30, 10, 5, 3]
-        #     for auc_threshold in auc_thresholds:
-        #         cur_auc = torch.cumsum(
-        #             normalized_histogram[:auc_threshold], dim=0
-        #         ).mean()
-        #         loss_dict[f"Auc_{auc_threshold}"] = cur_auc
 
         return loss_dict
 

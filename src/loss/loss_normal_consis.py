@@ -1,7 +1,6 @@
 from dataclasses import dataclass
 
 import torch
-from einops import reduce
 from jaxtyping import Float
 from torch import Tensor
 
@@ -9,17 +8,15 @@ from src.dataset.types import BatchedExample
 from src.model.decoder.decoder import DecoderOutput
 from src.model.types import Gaussians
 from .loss import Loss
-from typing import Generic, TypeVar
+from typing import TypeVar
 from dataclasses import fields
 import torch.nn.functional as F
 import sys
 import os
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-# from src.loss.depth_anything.dpt import DepthAnything
-from src.misc.utils import vis_depth_map
-import open3d as o3d
 T_cfg = TypeVar("T_cfg")
 T_wrapper = TypeVar("T_wrapper")
+
 
 @dataclass
 class LossNormalConsisCfg:
@@ -31,9 +28,11 @@ class LossNormalConsisCfg:
     conf: bool = False
     not_use_valid_mask: bool = False
 
+
 @dataclass
 class LossNormalConsisCfgWrapper:
     normal_consis: LossNormalConsisCfg
+
 
 class TVLoss(torch.nn.Module):
     """TV loss"""

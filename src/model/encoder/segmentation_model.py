@@ -6,18 +6,11 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-
 # ------------------------------
 # Shared blocks
 # ------------------------------
 
 # segmentation_models_rect.py
-
-import math
-from typing import Optional
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
 
 
 def interpolate_2d_pos_embed(pos_embed: torch.Tensor, target_hw: tuple[int, int]) -> torch.Tensor:
@@ -124,6 +117,7 @@ class TransformerBlock(nn.Module):
         x = x + self.mlp(self.norm2(x))
         return x
 
+
 class ProgressiveUpsampleDecoder(nn.Module):
     def __init__(self, in_ch, mid_ch=128, out_ch=1, num_ups=4):
         """
@@ -166,6 +160,7 @@ class ProgressiveUpsampleDecoder(nn.Module):
 # Method 1: Single-image segmentation (rectangular)
 # ------------------------------
 
+
 class SingleImageSegmentationTransformer(nn.Module):
     def __init__(
         self,
@@ -192,7 +187,6 @@ class SingleImageSegmentationTransformer(nn.Module):
             nn.Linear(embed_dim, embed_dim // 2),
             nn.GELU(),
             nn.Linear(embed_dim // 2, 1),
-            # nn.Sigmoid(),
         )
         self.patch_size = patch_size
         self.prog_dec = ProgressiveUpsampleDecoder(in_ch=embed_dim, mid_ch=128, out_ch=1, num_ups=3)
@@ -207,20 +201,16 @@ class SingleImageSegmentationTransformer(nn.Module):
         for blk in self.blocks:
             tokens = blk(tokens)
         tokens = self.norm(tokens)
-        # patch_logits = self.seg_head(tokens)                        # (B, N, 1)
-        # patch_logits = patch_logits.transpose(1, 2).reshape(B, 1, Hp, Wp)
-        # logits = F.interpolate(patch_logits, size=(H, W), mode='bilinear', align_corners=False)
         # reshape tokens to feature map
-        # feat = tokens.transpose(1, 2).reshape(B, -1, Hp, Wp)  # (B, D, Hp, Wp)
         # tokens: (B, N, D), reshape to (B, D, Hp, Wp) directly without any downsampling
         feat = tokens.transpose(1, 2).reshape(B, -1, Hp, Wp)
         logits = self.prog_dec(feat, out_hw=(H, W))  # (B, 1, H, W)
         return logits
 
-
 # ------------------------------
 # Method 2: Multi-view cross-attention (rectangular)
 # ------------------------------
+
 
 class ViewEmbedding(nn.Module):
     def __init__(self, embed_dim, max_views=32):
@@ -260,6 +250,7 @@ class MultiViewTransformerBlock(nn.Module):
         x = x + self.ffn(self.ffn_norm(x))
         return x, kv_tokens
 
+
 class MultiViewSegmentationTransformer(nn.Module):
     def __init__(
         self,
@@ -287,11 +278,9 @@ class MultiViewSegmentationTransformer(nn.Module):
             nn.Linear(embed_dim, embed_dim // 2),
             nn.GELU(),
             nn.Linear(embed_dim // 2, 1),
-            # nn.Sigmoid(),
         )
         self.patch_size = patch_size
         self.prog_dec = ProgressiveUpsampleDecoder(in_ch=embed_dim, mid_ch=128, out_ch=1, num_ups=3)
-
 
     def forward(self, x):
         # x: (B, V, H, W, C) with arbitrary H, W
@@ -328,15 +317,6 @@ class MultiViewSegmentationTransformer(nn.Module):
             logits_views.append(log_v)
         logits = torch.stack(logits_views, dim=1).permute(0, 1, 3, 4, 2)  # (B, V, H, W, 1)
         return logits
-    
-
-        # outs = torch.stack(outs, dim=1)                 # (B, V, N, D)
-        # outs = self.norm(outs)
-        # patch_logits = self.seg_head(outs)              # (B, V, N, 1)
-        # patch_logits = patch_logits.permute(0, 1, 3, 2).reshape(B * V, 1, Hp, Wp)
-        # logits = F.interpolate(patch_logits, size=(H, W), mode='bilinear', align_corners=False)
-        # logits = logits.view(B, V, 1, H, W).permute(0, 1, 3, 4, 2)  # (B, V, H, W, 1)
-        # return logits
 
 
 class BinarySegmentationModel(nn.Module):
@@ -381,13 +361,8 @@ class BinarySegmentationModel(nn.Module):
         else:
             return self.core(x)
 
-
-def count_parameters(model):
-    return sum(p.numel() for p in model.parameters() if p.requires_grad)
-
 if __name__ == "__main__":
     import torch
-    # from segmentation_models import BinarySegmentationModel
 
     B, V, H, W, C = 1, 6, 266, 476, 3
     x = torch.randn(B, V, H, W, C).to('cuda')

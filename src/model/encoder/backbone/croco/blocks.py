@@ -1,7 +1,6 @@
 # Copyright (C) 2022-present Naver Corporation. All rights reserved.
 # Licensed under CC BY-NC-SA 4.0 (non-commercial use only).
 
-
 # --------------------------------------------------------
 # Main encoder/decoder blocks
 # --------------------------------------------------------
@@ -12,7 +11,6 @@
 # https://github.com/rwightman/pytorch-image-models/blob/master/timm/models/layers/drop.py
 # https://github.com/rwightman/pytorch-image-models/blob/master/timm/models/layers/mlp.py
 # https://github.com/rwightman/pytorch-image-models/blob/master/timm/models/layers/patch_embed.py
-
 
 import torch
 import torch.nn as nn 
@@ -29,6 +27,7 @@ def _ntuple(n):
     return parse
 to_2tuple = _ntuple(2)
 
+
 def drop_path(x, drop_prob: float = 0., training: bool = False, scale_by_keep: bool = True):
     """Drop paths (Stochastic Depth) per sample (when applied in main path of residual blocks).
     """
@@ -40,6 +39,7 @@ def drop_path(x, drop_prob: float = 0., training: bool = False, scale_by_keep: b
     if keep_prob > 0.0 and scale_by_keep:
         random_tensor.div_(keep_prob)
     return x * random_tensor
+
 
 class DropPath(nn.Module):
     """Drop paths (Stochastic Depth) per sample  (when applied in main path of residual blocks).
@@ -54,6 +54,7 @@ class DropPath(nn.Module):
 
     def extra_repr(self):
         return f'drop_prob={round(self.drop_prob,3):0.3f}'
+
 
 class Mlp(nn.Module):
     """ MLP as used in Vision Transformer, MLP-Mixer and related networks"""
@@ -78,6 +79,7 @@ class Mlp(nn.Module):
         x = self.drop2(x)
         return x
 
+
 class Attention(nn.Module):
 
     def __init__(self, dim, rope=None, num_heads=8, qkv_bias=False, attn_drop=0., proj_drop=0.):
@@ -96,7 +98,6 @@ class Attention(nn.Module):
 
         qkv = self.qkv(x).reshape(B, N, 3, self.num_heads, C // self.num_heads).transpose(1,3)
         q, k, v = [qkv[:,:,i] for i in range(3)]
-        # q,k,v = qkv.unbind(2)  # make torchscript happy (cannot use tensor as tuple)
                
         if self.rope is not None:
             q = self.rope(q, xpos)
@@ -110,6 +111,7 @@ class Attention(nn.Module):
         x = self.proj(x)
         x = self.proj_drop(x)
         return x
+
 
 class Block(nn.Module):
 
@@ -128,6 +130,7 @@ class Block(nn.Module):
         x = x + self.drop_path(self.attn(self.norm1(x), xpos))
         x = x + self.drop_path(self.mlp(self.norm2(x)))
         return x
+
 
 class CrossAttention(nn.Module):
     
@@ -168,6 +171,7 @@ class CrossAttention(nn.Module):
         x = self.proj_drop(x)
         return x
 
+
 class DecoderBlock(nn.Module):
 
     def __init__(self, dim, num_heads, mlp_ratio=4., qkv_bias=False, drop=0., attn_drop=0.,
@@ -189,8 +193,7 @@ class DecoderBlock(nn.Module):
         x = x + self.drop_path(self.cross_attn(self.norm2(x), y_, y_, xpos, ypos))
         x = x + self.drop_path(self.mlp(self.norm3(x)))
         return x, y
-        
-        
+
 # patch embedding
 class PositionGetter(object):
     """ return positions of patches """
@@ -205,6 +208,7 @@ class PositionGetter(object):
             self.cache_positions[h,w] = torch.cartesian_prod(y, x) # (h, w, 2)
         pos = self.cache_positions[h,w].view(1, h*w, 2).expand(b, -1, 2).clone()
         return pos
+
 
 class PatchEmbed(nn.Module):
     """ just adding _init_weights + position getter compared to timm.models.layers.patch_embed.PatchEmbed"""

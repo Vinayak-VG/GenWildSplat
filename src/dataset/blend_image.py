@@ -3,6 +3,7 @@ import numpy as np
 import os
 import random
 
+
 def get_all_images_from_bank(bank_root):
     """Collect all valid image file paths recursively from bank_root."""
     valid_exts = {'.png', '.jpg', '.jpeg'}
@@ -43,7 +44,6 @@ def blend_objects_single_image(
     mask = np.zeros((H, W), dtype=np.uint8)
 
     max_mask_percentage = random.uniform(*max_mask_percentage_range)
-    # print(f"Max mask %: {max_mask_percentage:.2f}%")
     current_mask_percentage = 0
     attempts = 0
     max_attempts = 100
@@ -97,11 +97,8 @@ def blend_objects_single_image(
     mask_img = Image.fromarray((mask * 255).astype(np.uint8))
     bg.save(output_path)
     mask_img.save(mask_output_path)
-    # print(f"✅ Saved blended image: {output_path}")
-    # print(f"✅ Saved mask: {mask_output_path} | Coverage: {current_mask_percentage:.2f}%")
 
     return output_path, mask_output_path
-
 
 # ============================
 # Example Usage

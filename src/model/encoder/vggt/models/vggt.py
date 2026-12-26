@@ -25,19 +25,6 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
         self.point_head = DPTHead(dim_in=2 * embed_dim, output_dim=4, activation="inv_log", conf_activation="expp1")
         self.depth_head = DPTHead(dim_in=2 * embed_dim, output_dim=2, activation="exp", conf_activation="expp1")
         self.track_head = TrackHead(dim_in=2 * embed_dim, patch_size=patch_size)
-    
-    # @classmethod
-    # def from_pretrained(cls, model_name_or_path, *args, **kwargs):
-    #     # Load the checkpoint
-    #     checkpoint = torch.hub.load_state_dict_from_url(model_name_or_path, map_location="cuda")
-
-    #     # Initialize the model with additional arguments
-    #     model = cls(*args, **kwargs)
-
-    #     # Load the state_dict into the model
-    #     model.load_state_dict(checkpoint, strict=False)
-
-    #     return model
 
     def forward(
         self,

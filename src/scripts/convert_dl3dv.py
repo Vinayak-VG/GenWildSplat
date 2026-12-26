@@ -1,6 +1,5 @@
 import json
 import subprocess
-import sys
 import os
 from pathlib import Path
 from typing import Literal, TypedDict
@@ -14,7 +13,6 @@ from tqdm import tqdm
 # Override these via env vars or by editing in place.
 INPUT_IMAGE_DIR = Path(os.environ.get("DL3DV_INPUT_DIR", "data/DL3DV-10K-Appearance"))
 OUTPUT_DIR = Path(os.environ.get("DL3DV_OUTPUT_DIR", "data/DL3DV-10K-Appearance/chunks"))
-
 
 # Target 100 MB per chunk.
 TARGET_BYTES_PER_CHUNK = int(1e8)
@@ -108,33 +106,13 @@ def load_metadata(file_path: Path) -> Metadata:
         "cameras": cameras,
     }
 
-
 if __name__ == "__main__":
-    # for stage in ("train", "test"):
     for stage in ["train"]:
         keys = get_example_keys(stage)
 
         chunk_size = 0
         chunk_index = 0
         chunk: list[Example] = []
-
-        def save_chunk():
-            global chunk_size
-            global chunk_index
-            global chunk
-
-            chunk_key = f"{chunk_index:0>6}"
-            print(
-                f"Saving chunk {chunk_key} of {len(keys)} ({chunk_size / 1e6:.2f} MB)."
-            )
-            dir = OUTPUT_DIR / stage
-            dir.mkdir(exist_ok=True, parents=True)
-            torch.save(chunk, dir / f"{chunk_key}.torch")
-
-            # Reset the chunk.
-            chunk_size = 0
-            chunk_index += 1
-            chunk = []
 
         for key in keys:
             image_dir = INPUT_IMAGE_DIR / key / 'images_8'
@@ -167,12 +145,6 @@ if __name__ == "__main__":
             print(f"    Added {key} to chunk ({num_bytes / 1e6:.2f} MB).")
             chunk.append(example)
             chunk_size += num_bytes
-
-        #     if chunk_size >= TARGET_BYTES_PER_CHUNK:
-        #         save_chunk()
-
-        # if chunk_size > 0:
-        #     save_chunk()
 
         # generate index
         print("Generate key:torch index...")

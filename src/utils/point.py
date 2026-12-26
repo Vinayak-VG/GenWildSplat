@@ -1,5 +1,4 @@
 import torch
-from torch import Tensor
 
 def get_normal_map(depth_map: torch.Tensor, intrinsic: torch.Tensor) -> torch.Tensor:
     """

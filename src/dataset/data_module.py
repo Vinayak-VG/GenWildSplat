@@ -6,18 +6,17 @@ import numpy as np
 import torch
 from lightning.pytorch import LightningDataModule
 from torch import Generator, nn
-from torch.utils.data import DataLoader, Dataset, IterableDataset
+from torch.utils.data import DataLoader, Dataset
 
 from src.dataset import *
 from src.global_cfg import get_cfg
-
 
 from ..misc.step_tracker import StepTracker
 from ..misc.utils import get_world_size, get_rank
 from . import DatasetCfgWrapper, get_dataset
 from .types import DataShim, Stage
-from .data_sampler import BatchedRandomSampler, MixedBatchSampler, custom_collate_fn
-from .validation_wrapper import ValidationWrapper
+from .data_sampler import MixedBatchSampler
+
 
 def get_data_shim(encoder: nn.Module) -> DataShim:
     """Get functions that modify the batch. It's sometimes necessary to modify batches
@@ -36,12 +35,13 @@ def get_data_shim(encoder: nn.Module) -> DataShim:
 
     return combined_shim
 
-# the training ratio of datasets (example)
-prob_mapping = {DatasetScannetpp: 0.5, 
-                DatasetDL3DV: 0.5,
-                DatasetCo3d: 0.5, 
-                DatasetDL3DVRank: 0.5,
-                }
+# Sampling weight of each dataset when mixing several datasets in one batch.
+prob_mapping = {
+    DatasetScannetpp: 0.5,
+    DatasetDL3DV: 0.5,
+    DatasetCo3d: 0.5,
+}
+
 
 @dataclass
 class DataLoaderStageCfg:
@@ -56,7 +56,6 @@ class DataLoaderCfg:
     train: DataLoaderStageCfg
     test: DataLoaderStageCfg
     val: DataLoaderStageCfg
-
 
 DatasetShim = Callable[[Dataset, Stage], Dataset]
 
@@ -103,7 +102,6 @@ class DataModule(LightningDataModule):
         dataset, datasets_ls = get_dataset(self.dataset_cfgs, "train", self.step_tracker, self.dataset_shim)
         world_size = get_world_size()
         rank = get_rank()
-        # breakpoint()
         prob_ls = [prob_mapping[type(dataset)] for dataset in datasets_ls]
         # we assume all the dataset share the same num_context_views
         
@@ -126,16 +124,12 @@ class DataModule(LightningDataModule):
         sampler.set_epoch(0)
         self.train_loader = DataLoader(
             dataset,
-            # self.data_loader_cfg.train.batch_size,
-            # shuffle=not isinstance(dataset, IterableDataset),
             batch_sampler=sampler,
             num_workers=self.data_loader_cfg.train.num_workers,
             generator=self.generator,
             worker_init_fn=worker_init_fn,
-            # collate_fn=custom_collate_fn,
             persistent_workers=self.get_persistent(self.data_loader_cfg.train),
         )
-        # breakpoint()
         # Set epoch for train and validation loaders (if applicable)
         if hasattr(self.train_loader, "dataset") and hasattr(self.train_loader.dataset, "set_epoch"):
             print("Training: Set Epoch in DataModule")

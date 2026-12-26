@@ -1,13 +1,8 @@
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 
-import torch
-import torch.nn as nn
 import xformers.ops as xops
 from einops import rearrange
-from torch.nn import functional as F
-import numbers
 
 class RMSNorm(nn.Module):
     def __init__(self, dim, eps=1e-6):
@@ -269,27 +264,6 @@ class TransformerBlockSelfAttn(nn.Module):
         x = x + self.mlp(self.norm2(x))
         return x
     
-class TransformerBlockCrossAttn(nn.Module):
-    def __init__(self, dim, head_dim, mlp_ratio=4., mlp_bias=False, qkv_bias=False, qk_scale=None, drop=0., attn_drop=0.,
-                 drop_path=0., act_layer=nn.GELU, norm_layer=nn.LayerNorm, use_flashatt_v2=True):
-        super().__init__()
-        self.norm1 = norm_layer(dim, bias=False)
-        self.attn = CrossAttention(
-            dim, head_dim=head_dim, qkv_bias=qkv_bias, qk_scale=qk_scale, attn_drop=attn_drop, proj_drop=drop, use_flashatt_v2=use_flashatt_v2)
-        self.norm2 = norm_layer(dim, bias=False)
-        self.mlp = Mlp(in_features=dim, mlp_ratio=mlp_ratio, mlp_bias=mlp_bias, act_layer=act_layer, drop=drop)
-
-    def forward(self, x_list):
-        """
-        x_q: (B, L_q, D)
-        x_kv: (B, L_kv, D)
-        Returns: same shape as input
-        """
-        x_q, x_kv = x_list
-        y = self.attn(self.norm1(x_q), self.norm1(x_kv))
-        x = x_q + y   
-        x = x + self.mlp(self.norm2(x))
-        return x
 
 class AppearanceTransformer(nn.Module):
     def __init__(self, num_layers, attn_dim, head_dim, ca_incides=[1, 3, 5, 7]):

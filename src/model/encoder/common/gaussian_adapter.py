@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from typing import Optional
 
 import torch
 import torch.nn.functional as F
@@ -8,13 +7,10 @@ from jaxtyping import Float
 from torch import Tensor, nn
 
 from src.geometry.projection import get_world_rays
-from src.misc.sh_rotation import rotate_sh
 from .gaussians import build_covariance
-import time
 from ...types import Gaussians
-import gc
 from torch.utils.checkpoint import checkpoint
-from torch.utils.checkpoint import checkpoint_sequential
+
 
 class LightDecoupling(nn.Module):
     def __init__(self, use_1024_tgt_extrinsics_projection, use_predict_app_embeds, sh_transform_arch="mlp", sh_degree=4):
@@ -65,7 +61,6 @@ class LightDecoupling(nn.Module):
         )
         # Small initial outputs → identity-like behavior
         self.output_scale = 0.01
-        
 
     def _init_residual_arch(self, feat_dim, feat_in):
         """Initialize residual connection architecture"""
@@ -73,10 +68,8 @@ class LightDecoupling(nn.Module):
         self.transform_mlp = nn.Sequential(
             nn.Linear(feat_dim, 64),
             nn.ReLU(),
-            # nn.Dropout(0.1),
             nn.Linear(64, 64),
             nn.ReLU(),
-            # nn.Dropout(0.1),
             nn.Linear(64, feat_in),
         )
         
@@ -92,19 +85,14 @@ class LightDecoupling(nn.Module):
         self.mlp = nn.Sequential(
             nn.Linear(feat_dim, 256),
             nn.ReLU(),
-            # nn.Dropout(0.1),
             nn.Linear(256, 256),
             nn.ReLU(),
-            # nn.Dropout(0.1),
             nn.Linear(256, 512),
             nn.ReLU(),
-            # nn.Dropout(0.1),
             nn.Linear(512, 512),
             nn.ReLU(),
-            # nn.Dropout(0.1),
             nn.Linear(512, 256),
             nn.ReLU(),
-            # nn.Dropout(0.1),
             nn.Linear(256, feat_in),
         )
     
@@ -113,13 +101,10 @@ class LightDecoupling(nn.Module):
         self.mlp = nn.Sequential(
             nn.Linear(feat_dim, 64),
             nn.ReLU(),
-            # nn.Dropout(0.1),
             nn.Linear(64, 64),
             nn.ReLU(),
-            # nn.Dropout(0.1),
             nn.Linear(64, feat_in),
         )
-        # self.mlp = self.mlp.to(torch.cuda.current_device())
 
     def _apply_adain_transform(self, color_chunk, lgt_chunk, app_chunk=None):
         """Apply AdaIN-style transformation"""
@@ -159,9 +144,7 @@ class LightDecoupling(nn.Module):
         else:
             combined_input = torch.cat((color_chunk, lgt_chunk), dim=-1)
         
-        # transformed = checkpoint_sequential(self.mlp, 1, combined_input)
         transformed = checkpoint(self.mlp, combined_input)
-        # transformed = self.mlp(combined_input)
         return transformed
 
     def forward(self, lgt_embed, app_embed, color, chunk_voxels=10000):
@@ -188,7 +171,6 @@ class LightDecoupling(nn.Module):
             # Flatten color
             original_color_chunk = color_chunk.reshape(B_color, Nc, -1)  # (1, Nc, F*S)
 
-            
             # Expand across batch
             try:
                 if self.use_predict_app_embeds and app_chunk is not None:
@@ -227,6 +209,7 @@ class GaussianAdapterCfg:
     gaussian_scale_min: float
     gaussian_scale_max: float
     sh_degree: int
+
 
 class GaussianAdapter(nn.Module):
     cfg: GaussianAdapterCfg
@@ -287,7 +270,6 @@ class GaussianAdapter(nn.Module):
         return Gaussians(
             means=means,
             covariances=covariances,
-            # harmonics=rotate_sh(sh, c2w_rotations[..., None, :, :]),
             harmonics=sh,
             opacities=opacities,
             # Note: These aren't yet rotated into world space, but they're only used for
@@ -324,6 +306,7 @@ class GaussianAdapter(nn.Module):
             return base_dim + 30
         return base_dim
 
+
 class UnifiedGaussianAdapter(GaussianAdapter):
     def __init__(self, cfg: GaussianAdapterCfg, use_1024_tgt_extrinsics_projection, use_predict_app_embeds, data_appearance, sh_transform_arch="mlp", lumigauss_model=False, use_lumigauss_reg_loss=False):
         super().__init__(cfg)
@@ -339,7 +322,6 @@ class UnifiedGaussianAdapter(GaussianAdapter):
     def forward(
         self,
         means,
-        # levels: Float[Tensor, "*#batch"],
         depths,
         opacities,
         raw_gaussians,
@@ -394,7 +376,6 @@ class UnifiedGaussianAdapter(GaussianAdapter):
             if self.use_lumigauss_reg_loss:
                 return Gaussians(
                     means=means.float(),
-                    # levels=levels.int(),
                     covariances=covariances.float(),
                     harmonics=transformed_sh.float(),
                     opacities=opacities.float(),
@@ -404,7 +385,6 @@ class UnifiedGaussianAdapter(GaussianAdapter):
             else:
                 return Gaussians(
                     means=means.float(),
-                    # levels=levels.int(),
                     covariances=covariances.float(),
                     harmonics=transformed_sh.float(),
                     opacities=opacities.float(),
@@ -414,44 +394,10 @@ class UnifiedGaussianAdapter(GaussianAdapter):
         else:
             return Gaussians(
                 means=means.float(),
-                # levels=levels.int(),
                 covariances=covariances.float(),
                 harmonics=transformed_sh.float(),
                 opacities=opacities.float(),
                 scales=scales.float(),
                 rotations=rotations.float(),
             )
-
-class Unet3dGaussianAdapter(GaussianAdapter):
-    def forward(
-        self,
-        means,
-        depths,
-        opacities,
-        raw_gaussians,
-        eps: float = 1e-8,
-        intrinsics = None,
-        coordinates = None,
-    ) -> Gaussians:
-        scales, rotations, sh = raw_gaussians.split((3, 4, 3 * self.d_sh), dim=-1)
-        
-        scales = 0.001 * F.softplus(scales)
-        scales = scales.clamp_max(0.3)
-        
-        # Normalize the quaternion features to yield a valid quaternion.
-        rotations = rotations / (rotations.norm(dim=-1, keepdim=True) + eps)
-        
-        sh = rearrange(sh, "... (xyz d_sh) -> ... xyz d_sh", xyz=3)
-        sh = sh.broadcast_to((*opacities.shape, 3, self.d_sh)) * self.sh_mask
-
-        covariances = build_covariance(scales, rotations)
-        
-        return Gaussians(
-            means=means,
-            covariances=covariances,
-            harmonics=sh,
-            opacities=opacities,
-            scales=scales,
-            rotations=rotations,
-        )
 

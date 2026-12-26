@@ -9,10 +9,8 @@ from jaxtyping import Float, Int64
 from torch import Tensor
 
 from ...evaluation.evaluation_index_generator import IndexEntry
-from ...global_cfg import get_cfg
 from ...misc.step_tracker import StepTracker
 from ..types import Stage
-from .three_view_hack import add_third_context_index
 from .view_sampler import ViewSampler
 
 

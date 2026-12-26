@@ -107,10 +107,10 @@ An example scene is provided at [examples/Oidor_Chapel](examples/Oidor_Chapel/).
 ### 2. Generate transient-object masks
 
 ```bash
-python3 create_masks.py
+python3 create_masks.py --scene_dir <scene_folder>
 ```
 
-This writes a `<scene_folder>/masks/` directory next to `images/`. Tune the `--conf` flag (default `0.1`) inside `create_masks.py` to control how aggressively transient objects are suppressed — lower confidence masks more, higher confidence masks less.
+This writes a `<scene_folder>/masks/` directory next to `images/`. Without `--scene_dir` it runs on the example scene. Tune the `--conf` flag (default `0.01`) to control how aggressively transient objects are suppressed — lower confidence masks more, higher confidence masks less.
 
 ### 3. Run inference
 
@@ -159,7 +159,7 @@ python src/eval_nvs_video.py \
 
 ### 2. Render & score target views
 
-Splits the input into 6 context views + the rest as target views, renders the targets from the predicted Gaussian splat, and reports PSNR / SSIM / LPIPS to stdout. Refined views are written to `<output_path>/refined/`. All intermediate `gt/` and `pred/` folders are deleted after refinement.
+Splits the input into 6 context views + the rest as target views, renders the targets from the predicted Gaussian splat, and reports PSNR / SSIM / LPIPS to stdout. Refined views are written to `<output_path>/target_views/`. All intermediate `gt/` and `pred/` folders are deleted after refinement.
 
 ```bash
 # Default: refinement with reference images

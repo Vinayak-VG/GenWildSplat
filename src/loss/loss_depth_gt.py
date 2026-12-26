@@ -1,7 +1,6 @@
 from dataclasses import dataclass
 
 import torch
-from einops import reduce
 from jaxtyping import Float
 from torch import Tensor
 
@@ -9,14 +8,11 @@ from src.dataset.types import BatchedExample
 from src.model.decoder.decoder import DecoderOutput
 from src.model.types import Gaussians
 from .loss import Loss
-from typing import Generic, Literal, TypeVar
-from dataclasses import fields
+from typing import Literal, TypeVar
 import torch.nn.functional as F
 import sys
 import os
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-# from src.loss.depth_anything.dpt import DepthAnything
-from src.misc.utils import vis_depth_map
 
 T_cfg = TypeVar("T_cfg")
 T_wrapper = TypeVar("T_wrapper")
@@ -26,6 +22,7 @@ T_wrapper = TypeVar("T_wrapper")
 class LossDepthGTCfg:
     weight: float
     type: Literal["l1", "mse", "silog", "gradient", "l1+gradient"] | None
+
 
 @dataclass
 class LossDepthGTCfgWrapper:

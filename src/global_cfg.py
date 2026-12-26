@@ -15,5 +15,3 @@ def set_cfg(new_cfg: DictConfig) -> None:
     cfg = new_cfg
 
 
-def get_seed() -> int:
-    return cfg.seed

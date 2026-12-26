@@ -1,35 +1,21 @@
-import torch
-from safetensors.torch import save_file
-
-import os
-from pathlib import Path
-import sys
-import json
-import gzip
+"""Render the held-out target views of a scene and report PSNR / SSIM / LPIPS."""
 import argparse
-import numpy as np
-from PIL import Image
-from moviepy.editor import VideoFileClip
+import json
+import os
+import sys
 
 import torch
-import torch.nn as nn
-import torchvision
-from einops import rearrange
+from safetensors.torch import load_file
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.evaluation.metrics import compute_lpips, compute_psnr, compute_ssim
-from misc.image_io import save_image, save_interpolated_video
-from src.utils.image import process_image
-
-from src.model.model.anysplat import AnySplat
-from safetensors.torch import load_file
-
-from src.model.encoder.vggt.utils.pose_enc import pose_encoding_to_extri_intri
-from src.model.encoder.anysplat import EncoderAnySplatCfg
+from src.misc.image_io import save_image
 from src.model.decoder.decoder_splatting_cuda import DecoderSplattingCUDACfg
-
-from safetensors.torch import load_file
+from src.model.encoder.anysplat import EncoderAnySplatCfg
+from src.model.encoder.vggt.utils.pose_enc import pose_encoding_to_extri_intri
+from src.model.model.anysplat import AnySplat
+from src.utils.image import process_image
 
 
 def strip_prefix(state_dict, prefix="model."):
@@ -119,9 +105,9 @@ def evaluate(args: argparse.Namespace):
     
     os.makedirs(args.output_path, exist_ok=True)
 
-    # load images
+    # Load images and transient masks; files starting with "_" are sorted first.
     image_folder = args.data_dir
-    from natsort import natsorted, ns
+    from natsort import natsorted
     image_names = natsorted([os.path.join(image_folder, "images", f) for f in os.listdir(os.path.join(image_folder, "images")) if f.lower().endswith(('.png', '.jpg', '.jpeg'))], key=lambda x: (not os.path.basename(x).startswith('_'), x))
     mask_names = natsorted([os.path.join(image_folder, "masks", f) for f in os.listdir(os.path.join(image_folder, "masks")) if f.lower().endswith(('.png', '.jpg', '.jpeg', '.JPG'))], key=lambda x: (not os.path.basename(x).startswith('_'), x))
 
@@ -129,16 +115,19 @@ def evaluate(args: argparse.Namespace):
     masks = [process_image(mask_path) for mask_path in mask_names]
     all_indices = [idx for idx, name in enumerate(image_names)]
 
+    # The first 6 views are the context, the rest are held-out targets.
     ctx_indices = all_indices[:6]
     tgt_indices = all_indices[6:]
 
     ctx_images = torch.stack([images[i] for i in ctx_indices], dim=0).unsqueeze(0).to(device)
     tgt_images = torch.stack([images[i] for i in tgt_indices], dim=0).unsqueeze(0).to(device)
     masks = torch.stack([masks[i] for i in ctx_indices], dim=0).unsqueeze(0).to(device)
+    # [-1, 1] -> [0, 1]
     ctx_images = (ctx_images+1)*0.5
     tgt_images = (tgt_images+1)*0.5
     b, v, _, h, w = tgt_images.shape
 
+    # Predict Gaussians from the context views, lit with the target views' appearance.
     with torch.no_grad():
         encoder_output = model.encoder(
             ctx_images,
@@ -150,6 +139,7 @@ def evaluate(args: argparse.Namespace):
         )
     gaussians, pred_context_pose = encoder_output.gaussians, encoder_output.pred_context_pose
 
+    # Estimate context + target cameras jointly with the frozen VGGT copy.
     num_context_view = ctx_images.shape[1]
     vggt_input_image = torch.cat((ctx_images, tgt_images), dim=1).to(torch.bfloat16)
     with torch.no_grad(), torch.cuda.amp.autocast(enabled=False, dtype=torch.bfloat16):
@@ -161,6 +151,7 @@ def evaluate(args: argparse.Namespace):
     extrinsic_padding = torch.tensor([0, 0, 0, 1], device=pred_all_extrinsic.device, dtype=pred_all_extrinsic.dtype).view(1, 1, 1, 4).repeat(b, vggt_input_image.shape[1], 1, 1)
     pred_all_extrinsic = torch.cat([pred_all_extrinsic, extrinsic_padding], dim=2).inverse()
 
+    # Normalize the intrinsics by image size.
     pred_all_intrinsic[:, :, 0] = pred_all_intrinsic[:, :, 0] / w
     pred_all_intrinsic[:, :, 1] = pred_all_intrinsic[:, :, 1] / h
     pred_all_context_extrinsic, pred_all_target_extrinsic = pred_all_extrinsic[:, :num_context_view], pred_all_extrinsic[:, num_context_view:]

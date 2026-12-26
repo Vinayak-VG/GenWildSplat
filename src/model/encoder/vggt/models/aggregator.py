@@ -8,19 +8,17 @@ import logging
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from typing import Optional, Tuple, Union, List, Dict, Any
-import numpy as np
-from src.model.encoder.vggt.layers import PatchEmbed
+from typing import Optional, Tuple, List
 from src.model.encoder.vggt.layers.block import Block
 from src.model.encoder.vggt.layers.rope import RotaryPositionEmbedding2D, PositionGetter
 from src.model.encoder.vggt.layers.vision_transformer import vit_small, vit_base, vit_large, vit_giant2
 from src.model.encoder.vggt.models.unets import UNet
-import time
 
 logger = logging.getLogger(__name__)
 
 _RESNET_MEAN = [0.485, 0.456, 0.406]
 _RESNET_STD = [0.229, 0.224, 0.225]
+
 
 class GlobalLightingInjection(nn.Module):
     def __init__(self, dim=1024, lighting_dim=16):
@@ -44,6 +42,7 @@ class GlobalLightingInjection(nn.Module):
         
         # Apply uniform lighting modulation to all patches
         return gamma * image_tokens + beta
+
 
 class EfficientIntrinsicFusion(nn.Module):
     """Efficient fusion strategy for first experiments"""
@@ -91,7 +90,6 @@ class EfficientIntrinsicFusion(nn.Module):
         )
         
         # Cross-attention injection (handles different token counts)
-        # self.cross_attention = CrossAttentionInjection(embed_dim)
         
     def forward(self, intrinsic_features):
         """
@@ -120,9 +118,9 @@ class EfficientIntrinsicFusion(nn.Module):
         intrinsic_tokens = self.patch_embed(fused_features)  # [B, 64, 1024]
         
         # Step 5: Cross-attention injection
-        # enhanced_image_tokens = self.cross_attention(image_tokens, intrinsic_tokens)
         
         return intrinsic_tokens
+
 
 class PatchEmbed(nn.Module):
     """2D Image to Patch Embedding"""
@@ -139,6 +137,7 @@ class PatchEmbed(nn.Module):
         x = self.proj(x)  # [B, embed_dim, H/patch_size, W/patch_size]
         x = x.flatten(2).transpose(1, 2)  # [B, num_patches, embed_dim]
         return x
+
 
 class CrossAttentionInjection(nn.Module):
     """Cross-attention that handles different token counts"""
@@ -175,6 +174,7 @@ class CrossAttentionInjection(nn.Module):
         
         return output
 
+
 def preprocess_tensor(batch_tensor):
     """
     batch_tensor: torch.Tensor of shape (B, C, H, W)
@@ -199,6 +199,7 @@ def preprocess_tensor(batch_tensor):
     batch_tensor = batch_tensor.to(dtype=torch.bfloat16)
 
     return batch_tensor
+
 
 class Aggregator(nn.Module):
     """
@@ -460,6 +461,7 @@ class Aggregator(nn.Module):
         # Reshape to [B*S, C, H, W] for patch embedding
         patch_tokens = self.patch_embed(images)
         
+        # Distill branch: plain VGGT forward, without the appearance latents.
         if distill:
             original_image_patch_tokens = patch_tokens["x_norm_patchtokens"]
             _, P, C = original_image_patch_tokens.shape
@@ -538,6 +540,7 @@ class Aggregator(nn.Module):
                 latent_model_target_gt = preprocess_tensor(target_lgt_info) if target_lgt_info is not None else None
                 _, extrinsics_list_target_gt = self.latent_model(latent_model_target_gt, True) if latent_model_target_gt is not None else (None, None)
 
+            # Interpolate the per-view latents over the 55 frames of the rendered video.
             if interpolate_latent:
                 extrinsics_list_target_gt = extrinsics_list_target_gt.unsqueeze(0).transpose(1, 2)   # shape: (1, 16, 6)
                 extrinsics_list_target_gt = F.interpolate(extrinsics_list_target_gt, size=55, mode='linear', align_corners=True)
@@ -604,7 +607,6 @@ class Aggregator(nn.Module):
                 # do not use position embedding for special tokens (camera and register tokens)
                 # so set pos to 0 for the special tokens
                 pos_image = pos_image + 1
-                # pos_intrinsics = pos_intrinsics + 1
                 if self.use_intr_token_concat and not self.use_ext_token_concat:
                     pos_special = torch.zeros(B * S, self.patch_start_idx - 64 - 1, 2).to(images.device).to(pos_image.dtype)
                     patch_start_idx_new = self.patch_start_idx - 1 # -1 for extrinsics token

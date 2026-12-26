@@ -1,35 +1,21 @@
-import torch
-from safetensors.torch import save_file
-
-import os
-from pathlib import Path
-import sys
-import json
-import gzip
+"""Render a novel-view video along the interpolated input-camera trajectory."""
 import argparse
-import numpy as np
-from PIL import Image
-from moviepy.editor import VideoFileClip
+import json
+import os
+import sys
 
 import torch
-import torch.nn as nn
-import torchvision
-from einops import rearrange
+from moviepy.editor import VideoFileClip
+from PIL import Image
+from safetensors.torch import load_file
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from src.evaluation.metrics import compute_lpips, compute_psnr, compute_ssim
-from misc.image_io import save_image, save_interpolated_video
-from src.utils.image import process_image
-
-from src.model.model.anysplat import AnySplat
-from safetensors.torch import load_file
-
-from src.model.encoder.vggt.utils.pose_enc import pose_encoding_to_extri_intri
-from src.model.encoder.anysplat import EncoderAnySplatCfg
+from src.misc.image_io import save_interpolated_video
 from src.model.decoder.decoder_splatting_cuda import DecoderSplattingCUDACfg
-
-from safetensors.torch import load_file
+from src.model.encoder.anysplat import EncoderAnySplatCfg
+from src.model.model.anysplat import AnySplat
+from src.utils.image import process_image
 
 
 def strip_prefix(state_dict, prefix="model."):
@@ -92,12 +78,6 @@ def run_syncfix_video(args, frames_dir, ref_dir, refined_dir):
     print(f"Running SyncFix refinement: {' '.join(cmd)}")
     subprocess.run(cmd, check=True, cwd=repo_root, env=env)
 
-def compute_metrics(pred_image, image):
-    psnr = compute_psnr(pred_image, image)
-    ssim = compute_ssim(pred_image, image)
-    lpips = compute_lpips(pred_image, image)
-    return psnr, ssim, lpips
-
 def evaluate(args: argparse.Namespace):
     ckpt_path = args.ckpt_path
     config_path = os.path.join(os.path.dirname(ckpt_path), "config.json")
@@ -131,9 +111,9 @@ def evaluate(args: argparse.Namespace):
     
     os.makedirs(args.output_path, exist_ok=True)
 
-    # load images
+    # Load images and transient masks; files starting with "_" are sorted first.
     image_folder = args.data_dir
-    from natsort import natsorted, ns
+    from natsort import natsorted
     image_names = natsorted([os.path.join(image_folder, "images", f) for f in os.listdir(os.path.join(image_folder, "images")) if f.lower().endswith(('.png', '.jpg', '.jpeg', '.JPG'))], key=lambda x: (not os.path.basename(x).startswith('_'), x))
     mask_names = natsorted([os.path.join(image_folder, "masks", f) for f in os.listdir(os.path.join(image_folder, "masks")) if f.lower().endswith(('.png', '.jpg', '.jpeg', '.JPG'))], key=lambda x: (not os.path.basename(x).startswith('_'), x))
 
@@ -141,15 +121,15 @@ def evaluate(args: argparse.Namespace):
     masks = [process_image(mask_path) for mask_path in mask_names]
 
     ctx_indices = [idx for idx, name in enumerate(image_names)]
-    ctx_indices = ctx_indices[:6]
+    ctx_indices = ctx_indices[:6]  # the first 6 views are the context
 
     ctx_images = torch.stack([images[i] for i in ctx_indices], dim=0).unsqueeze(0).to(device)
     masks = torch.stack([masks[i] for i in ctx_indices], dim=0).unsqueeze(0).to(device)
-    ctx_images = (ctx_images+1)*0.5
+    ctx_images = (ctx_images+1)*0.5  # [-1, 1] -> [0, 1]
 
     b, v, _, h, w = ctx_images.shape
 
-    # run inference
+    # Predict Gaussians; interpolate_latent blends the appearance across the video frames.
     with torch.no_grad():
         encoder_output = model.encoder(
             ctx_images,

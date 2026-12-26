@@ -7,15 +7,12 @@ from torch import nn
 
 from .croco.blocks import DecoderBlock
 from .croco.croco import CroCoNet
-from .croco.misc import fill_default_args, freeze_all_params, transpose_to_landscape, is_symmetrized, interleave, \
+from .croco.misc import fill_default_args, is_symmetrized, interleave, \
     make_batch_symmetric
 from .croco.patch_embed import get_patch_embed
-from .backbone import Backbone
 from src.geometry.camera_emb import get_intrinsic_embedding
 
-
 inf = float('inf')
-
 
 croco_params = {
     'ViTLarge_BaseDecoder': {
@@ -87,8 +84,6 @@ class AsymmetricCroCo(CroCoNet):
         if self.intrinsics_embed_type == 'linear' or self.intrinsics_embed_type == 'token':
             self.intrinsic_encoder = nn.Linear(9, 1024)
 
-        # self.set_freeze(freeze)
-
     def _set_patch_embed(self, img_size=224, patch_size=16, enc_embed_dim=768, in_chans=3):
         in_chans = in_chans + self.intrinsics_embed_encoder_dim
         self.patch_embed = get_patch_embed(self.patch_embed_cls, img_size, patch_size, enc_embed_dim, in_chans)
@@ -114,16 +109,6 @@ class AsymmetricCroCo(CroCoNet):
                 if key.startswith('dec_blocks'):
                     new_ckpt[key.replace('dec_blocks', 'dec_blocks2')] = value
         return super().load_state_dict(new_ckpt, **kw)
-
-    def set_freeze(self, freeze):  # this is for use by downstream models
-        assert freeze in ['none', 'mask', 'encoder'], f"unexpected freeze={freeze}"
-        to_be_frozen = {
-            'none':     [],
-            'mask':     [self.mask_token],
-            'encoder':  [self.mask_token, self.patch_embed, self.enc_blocks],
-            'encoder_decoder':  [self.mask_token, self.patch_embed, self.enc_blocks, self.enc_norm, self.decoder_embed, self.dec_blocks, self.dec_blocks2, self.dec_norm],
-        }
-        freeze_all_params(to_be_frozen[freeze])
 
     def _set_prediction_head(self, *args, **kwargs):
         """ No prediction head """
@@ -212,12 +197,6 @@ class AsymmetricCroCo(CroCoNet):
         del final_output[1]  # duplicate with final_output[0]
         final_output[-1] = tuple(map(self.dec_norm, final_output[-1]))
         return zip(*final_output)
-
-    def _downstream_head(self, head_num, decout, img_shape):
-        B, S, D = decout[-1].shape
-        # img_shape = tuple(map(int, img_shape))
-        head = getattr(self, f'head{head_num}')
-        return head(decout, img_shape)
 
     def forward(self,
                 context: dict,

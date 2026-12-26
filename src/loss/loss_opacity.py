@@ -34,10 +34,4 @@ class LossOpacity(Loss[LossOpacityCfg, LossOpacityCfgWrapper]):
         alpha = prediction.alpha
         valid_mask = batch['context']['valid_mask'].float()
         opacity_loss = F.mse_loss(alpha, valid_mask, reduction='none').mean()
-        # if self.cfg.type == "exp":
-        #     opacity_loss = torch.exp(-(gaussians.opacities - 0.5) ** 2 / 0.05).mean()
-        # elif self.cfg.type == "mean":
-        #     opacity_loss = gaussians.opacities.mean()
-        # elif self.cfg.type == "exp+mean":
-        #     opacity_loss = 0.5 * torch.exp(-(gaussians.opacities - 0.5) ** 2 / 0.05).mean() + gaussians.opacities.mean()
         return self.cfg.weight * torch.nan_to_num(opacity_loss, nan=0.0, posinf=0.0, neginf=0.0)

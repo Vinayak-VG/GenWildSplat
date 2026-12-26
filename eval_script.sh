@@ -1,8 +1,12 @@
+# Change this to your CUDA install.
 export CUDA_HOME=/opt/common/cuda/cuda-12.4.1
 export PATH=$CUDA_HOME/bin:$PATH
 export LD_LIBRARY_PATH=$CUDA_HOME/lib64:$LD_LIBRARY_PATH
-export CC=$CONDA_PREFIX/bin/x86_64-conda-linux-gnu-gcc
-export CXX=$CONDA_PREFIX/bin/x86_64-conda-linux-gnu-g++
+# Use the conda GCC for gsplat's JIT build when it is installed (see README).
+if [ -x "$CONDA_PREFIX/bin/x86_64-conda-linux-gnu-gcc" ]; then
+  export CC=$CONDA_PREFIX/bin/x86_64-conda-linux-gnu-gcc
+  export CXX=$CONDA_PREFIX/bin/x86_64-conda-linux-gnu-g++
+fi
 
 # All paths are relative to the repo root. Run this script from there.
 DATA_DIR="examples/Oidor_Chapel"

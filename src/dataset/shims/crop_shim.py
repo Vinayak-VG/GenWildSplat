@@ -24,6 +24,7 @@ def rescale(
     image_new = torch.tensor(image_new, dtype=image.dtype, device=image.device)
     return rearrange(image_new, "h w c -> c h w")
 
+
 def rescale_depth(
     depth: Float[Tensor, "1 h w"],
     shape: tuple[int, int],
@@ -62,7 +63,6 @@ def center_crop(
     intrinsics[..., 0, 0] *= w_in / w_out  # fx
     intrinsics[..., 1, 1] *= h_in / h_out  # fy
 
-    
     if depths is not None:
         return images, intrinsics, depths
     else:
@@ -113,13 +113,6 @@ def rescale_and_crop(
                 images_orig_new.append(image_orig)
             else:
                 images_orig_new.append(None)
-            
-            # if image_oth_fldr is not None:
-            #     image_oth_fldr = F.resize(image_oth_fldr, (h_scaled, w_scaled))
-            #     image_oth_fldr = F.center_crop(image_oth_fldr, (h_out, w_out))
-            #     images_oth_fldr_new.append(image_oth_fldr)
-            # else:
-            #     images_oth_fldr_new.append(None)
 
             if occlusion_images is not None:
                 occlusion_image = F.resize(occlusion_image, (h_scaled, w_scaled))
@@ -154,7 +147,6 @@ def rescale_and_crop(
         # we only support intr_aug for clean datasets
         *_, h_in, w_in = images.shape
         h_out, w_out = shape
-        # assert h_out <= h_in and w_out <= w_in # to avoid the case that the image is too small, like co3d
         
         if intr_aug:
             scale = random.uniform(*scale_range)
@@ -176,20 +168,12 @@ def rescale_and_crop(
         images = torch.stack([rescale(image, (h_scaled, w_scaled)) for image in images])
         images = images.reshape(*batch, c, h_scaled, w_scaled)
 
-
         if images_orig is not None:
             image_orig = images_orig.reshape(-1, c, h, w)
             image_orig = torch.stack([rescale(image, (h_scaled, w_scaled)) for image in image_orig])
             images_orig = image_orig.reshape(*batch, c, h_scaled, w_scaled)
         else:
             images_orig = None
-
-        # if images_oth_fldr is not None:
-        #     image_oth_fldr = images_oth_fldr.reshape(-1, c, h, w)
-        #     image_oth_fldr = torch.stack([rescale(image, (h_scaled, w_scaled)) for image in image_oth_fldr])
-        #     images_oth_fldr = image_oth_fldr.reshape(*batch, c, h_scaled, w_scaled)
-        # else:
-        #     images_oth_fldr = None
 
         if occlusion_images is not None:
             occlusion_images = occlusion_images.reshape(-1, c, h, w)
@@ -220,7 +204,6 @@ def rescale_and_crop(
             
             images, intrinsics, depths = center_crop(images, intrinsics, (h_scale, w_scale), depths)
             images_orig, _, _ = center_crop(images_orig, intrinsics, (h_scale, w_scale), depths) if images_orig is not None else (None, None, None)
-            # images_oth_fldr, _, _ = center_crop(images_oth_fldr, intrinsics, (h_scale, w_scale), depths) if images_oth_fldr is not None else (None, None, None)
             occlusion_images, _, _ = center_crop(occlusion_images, intrinsics, (h_scale, w_scale), depths) if occlusion_images is not None else (None, None, None)
             occlusion_masks, _, _ = center_crop(occlusion_masks, intrinsics, (h_scale, w_scale), depths) if occlusion_masks is not None else (None, None, None)
 
@@ -228,8 +211,6 @@ def rescale_and_crop(
                 images = F.resize(images, size=(h_out, w_out), interpolation=F.InterpolationMode.BILINEAR)
                 if images_orig is not None:
                     images_orig = F.resize(images_orig, size=(h_out, w_out), interpolation=F.InterpolationMode.BILINEAR)
-                # if images_oth_fldr is not None:
-                #     images_oth_fldr = F.resize(images_oth_fldr, size=(h_out, w_out), interpolation=F.InterpolationMode.BILINEAR)
                 if occlusion_images is not None:
                     occlusion_images = F.resize(occlusion_images, size=(h_out, w_out), interpolation=F.InterpolationMode.BILINEAR)
                 if occlusion_masks is not None:
@@ -240,14 +221,12 @@ def rescale_and_crop(
         else:
             images, intrinsics = center_crop(images, intrinsics, (h_scale, w_scale))
             images_orig, _ = center_crop(images_orig, intrinsics, (h_scale, w_scale))
-            # images_oth_fldr, _ = center_crop(images_oth_fldr, intrinsics, (h_scale, w_scale))
             occlusion_images, _ = center_crop(occlusion_images, intrinsics, (h_scale, w_scale)) if occlusion_images is not None else (None, None)
             occlusion_masks, _ = center_crop(occlusion_masks, intrinsics, (h_scale, w_scale)) if occlusion_masks is not None else (None, None)
 
             if intr_aug:
                 images = F.resize(images, size=(h_out, w_out))
                 images_orig = F.resize(images_orig, size=(h_out, w_out))
-                # images_oth_fldr = F.resize(images_oth_fldr, size=(h_out, w_out))
                 if occlusion_images is not None:
                     occlusion_images = F.resize(occlusion_images, size=(h_out, w_out))
                 if occlusion_masks is not None:
@@ -262,7 +241,6 @@ def apply_crop_shim_to_views(views: AnyViews, shape: tuple[int, int], intr_aug: 
             **views,
             "image": images,
             "image_orig": images_orig,
-            # "image_oth_fldr": images_oth_fldr,
             "occlusion_image": occlusion_images,
             "occlusion_mask": occlusion_masks,
             "intrinsics": intrinsics,
@@ -275,12 +253,11 @@ def apply_crop_shim_to_views(views: AnyViews, shape: tuple[int, int], intr_aug: 
             **views,
             "image": images,
             "image_orig": images_orig,
-            # "image_oth_fldr": images_oth_fldr,
             "occlusion_image": occlusion_images,
             "occlusion_mask": occlusion_masks,
             "intrinsics": intrinsics,
         }
-        
+
 
 def apply_crop_shim(example: AnyExample, shape: tuple[int, int], intr_aug: bool = False) -> AnyExample:
     """Crop images in the example."""

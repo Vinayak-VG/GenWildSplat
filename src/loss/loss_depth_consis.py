@@ -1,7 +1,6 @@
 from dataclasses import dataclass
 
 import torch
-from einops import reduce
 from jaxtyping import Float
 from torch import Tensor
 
@@ -9,14 +8,12 @@ from src.dataset.types import BatchedExample
 from src.model.decoder.decoder import DecoderOutput
 from src.model.types import Gaussians
 from .loss import Loss
-from typing import Generic, Literal, Optional, TypeVar
+from typing import Literal, Optional, TypeVar
 from dataclasses import fields
 import torch.nn.functional as F
 import sys
 import os
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-# from src.loss.depth_anything.dpt import DepthAnything
-from src.misc.utils import vis_depth_map
 
 T_cfg = TypeVar("T_cfg")
 T_wrapper = TypeVar("T_wrapper")
@@ -32,6 +29,7 @@ class LossDepthConsisCfg:
     conf: bool = False
     not_use_valid_mask: bool = False
     apply_after_step: int = 0
+
 
 @dataclass
 class LossDepthConsisCfgWrapper:
@@ -52,6 +50,7 @@ class LogL1(torch.nn.Module):
             return torch.log(1 + torch.abs(pred - gt)).mean()
         else:
             return torch.log(1 + torch.abs(pred - gt))
+
 
 class EdgeAwareLogL1(torch.nn.Module):
     """Gradient aware Log-L1 loss"""
@@ -115,15 +114,12 @@ class LossDepthConsis(Loss[LossDepthConsisCfg, LossDepthConsisCfgWrapper]):
             return torch.tensor(0.0, dtype=torch.float32, device=prediction.depth.device)
         
         # Scale the depth between the near and far planes.
-        # conf_valid_mask = depth_dict['conf_valid_mask']
         rendered_depth = prediction.depth
         gt_rgb = (batch["context"]["image"] + 1) / 2
         valid_mask = depth_dict["distill_infos"]['conf_mask']
 
         if batch['context']['valid_mask'].sum() > 0:
             valid_mask = batch['context']['valid_mask']
-        # if self.cfg.conf:
-        #     valid_mask = valid_mask & conf_valid_mask
         if self.cfg.not_use_valid_mask:
             valid_mask = torch.ones_like(valid_mask, device=valid_mask.device)
         pred_depth = depth_dict['depth'].squeeze(-1)

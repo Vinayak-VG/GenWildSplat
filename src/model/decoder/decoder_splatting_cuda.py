@@ -2,20 +2,16 @@ from dataclasses import dataclass
 from typing import Literal
 
 import torch
-from einops import rearrange, repeat
 from jaxtyping import Float
 from torch import Tensor
-import torchvision
 
 from ..types import Gaussians
-# from .cuda_splatting import DepthRenderingMode, render_cuda
 from .decoder import Decoder, DecoderOutput
 from math import sqrt 
 from gsplat import rasterization
 
-from ...misc.utils import vis_depth_map
-
 DepthRenderingMode = Literal["depth", "disparity", "relative_disparity", "log"]
+
 
 @dataclass
 class DecoderSplattingCUDACfg:
@@ -98,7 +94,6 @@ class DecoderSplattingCUDA(Decoder[DecoderSplattingCUDACfg]):
                     quit()
                 rendering, alpha, _ = rasterization(xyz_i, rotation_i, scale_i, opacity_i, feature_i_j,
                                                 test_w2c_i[j:j+1], test_intr_i[j:j+1], W, H, sh_degree=sh_degree, 
-                                                # near_plane=near[i].mean(), far_plane=far[i].mean(),
                                                 render_mode="RGB+D", 
                                                 packed=False,
                                                 near_plane=1e-10,
@@ -109,7 +104,6 @@ class DecoderSplattingCUDA(Decoder[DecoderSplattingCUDACfg]):
                 if albedo_features is not None:
                     rendering_albedo, _, _ = rasterization(xyz_i, rotation_i, scale_i, opacity_i, albedo_feature_i_j,
                                                     test_w2c_i[j:j+1], test_intr_i[j:j+1], W, H, sh_degree=0, 
-                                                    # near_plane=near[i].mean(), far_plane=far[i].mean(),
                                                     render_mode="RGB+D", 
                                                     packed=False,
                                                     near_plane=1e-10,

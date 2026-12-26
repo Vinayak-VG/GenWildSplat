@@ -33,12 +33,7 @@ class LossMse(Loss[LossMseCfg, LossMseCfgWrapper]):
     ) -> Float[Tensor, ""]:
         # Get alpha and valid mask from inputs
         alpha = prediction.alpha
-        # valid_mask = torch.ones_like(alpha, device=alpha.device).bool()
         valid_mask = batch['context']['valid_mask']
-
-        # # only for objaverse
-        # if batch['context']['valid_mask'].sum() > 0:
-        #     valid_mask = batch['context']['valid_mask']
 
         # Determine which mask to use based on config
         if self.cfg.mask:

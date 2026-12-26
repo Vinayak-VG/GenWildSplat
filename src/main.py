@@ -7,22 +7,16 @@ from pathlib import Path
 import hydra
 import torch
 import wandb
-import random
 from colorama import Fore
 from jaxtyping import install_import_hook
 from lightning.pytorch import Trainer
 from lightning.pytorch.callbacks import LearningRateMonitor, ModelCheckpoint
 from lightning.pytorch.loggers.wandb import WandbLogger
-from lightning.pytorch.plugins.environments import SLURMEnvironment
-from lightning.pytorch.strategies import DeepSpeedStrategy
 from omegaconf import DictConfig, OmegaConf
-from hydra.core.hydra_config import HydraConfig
-from lightning.pytorch.strategies import DDPStrategy
 
 import sys
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src.model.model import get_model
-from src.misc.weight_modify import checkpoint_filter_fn
 
 import warnings
 warnings.filterwarnings("ignore")
@@ -40,8 +34,6 @@ with install_import_hook(
     from src.misc.LocalLogger import LocalLogger
     from src.misc.step_tracker import StepTracker
     from src.misc.wandb_tools import update_checkpoint_path
-    from src.model.decoder import get_decoder
-    from src.model.encoder import get_encoder
     from src.model.model_wrapper import ModelWrapper
 
 
@@ -55,30 +47,6 @@ def strip_prefix(state_dict, prefix="model."):
         for k, v in state_dict.items()
     }
 
-def load_and_strip(path, device="cpu", prefix="model."):
-    state_dict = load_file(path, device=device)
-    state_dict = strip_prefix(state_dict, prefix)
-    return state_dict
-
-def fuse_distill_from_aggregator(model, main_ckpt_path, distill_ckpt_path, device="cpu"):
-    main_sd = load_and_strip(main_ckpt_path, device=device)
-    distill_sd = load_and_strip(distill_ckpt_path, device=device)
-
-    missing, unexpected = model.load_state_dict(main_sd, strict=False)
-    print(f"Loaded main checkpoint → missing {len(missing)}, unexpected {len(unexpected)}")
-
-    def transfer(src_prefix, dst_module):
-        sub = {k.replace(src_prefix, "", 1): v for k, v in distill_sd.items() if k.startswith(src_prefix)}
-        dst_module.load_state_dict(sub, strict=False)
-        print(f"Transferred from {src_prefix} → {dst_module.__class__.__name__} ({len(sub)} params)")
-
-    transfer("encoder.aggregator.", model.encoder.distill_aggregator)
-    transfer("encoder.camera_head.", model.encoder.distill_camera_head)
-    transfer("encoder.depth_head.", model.encoder.distill_depth_head)
-
-    print("✅ Distill weights fused successfully.")
-    del distill_sd, main_sd
-    return model
 
 @hydra.main(
     version_base=None,

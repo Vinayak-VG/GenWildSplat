@@ -11,11 +11,13 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from einops import rearrange, repeat
-from typing import Union, Tuple, Iterable, List, Optional, Dict
+from einops import rearrange
+from typing import Union, Tuple, Iterable, List, Optional
+
 
 def pair(t):
     return t if isinstance(t, tuple) else (t, t)
+
 
 def make_scratch(in_shape, out_shape, groups=1, expand=False):
     scratch = nn.Module()
@@ -75,6 +77,7 @@ def make_scratch(in_shape, out_shape, groups=1, expand=False):
     ])
 
     return scratch
+
 
 class ResidualConvUnit_custom(nn.Module):
     """Residual convolution module."""
@@ -141,6 +144,7 @@ class ResidualConvUnit_custom(nn.Module):
 
         return self.skip_add.add(out, x)
 
+
 class FeatureFusionBlock_custom(nn.Module):
     """Feature fusion block."""
 
@@ -199,13 +203,11 @@ class FeatureFusionBlock_custom(nn.Module):
                 res = F.interpolate(res, size=(output.shape[2], output.shape[3]), mode='bilinear')
 
             output = self.skip_add.add(output, res)
-            # output += res
 
         output = self.resConfUnit2(output)
 
         if self.width_ratio != 1:
             # and output.shape[3] < self.width_ratio * output.shape[2]
-            #size=(image.shape[])
             if (output.shape[3] / output.shape[2]) < (2 / 3) * self.width_ratio:
                 shape = 3 * output.shape[3]
             else:
@@ -217,6 +219,7 @@ class FeatureFusionBlock_custom(nn.Module):
         output = self.out_conv(output)
         return output
 
+
 def make_fusion_block(features, use_bn, width_ratio=1, expand=False):
     return FeatureFusionBlock_custom(
         features,
@@ -227,6 +230,7 @@ def make_fusion_block(features, use_bn, width_ratio=1, expand=False):
         align_corners=True,
         width_ratio=width_ratio,
     )
+
 
 class Interpolate(nn.Module):
     """Interpolation module."""
@@ -260,6 +264,7 @@ class Interpolate(nn.Module):
         )
 
         return x
+
 
 class DPTOutputAdapter(nn.Module):
     """DPT output adapter.
@@ -354,7 +359,6 @@ class DPTOutputAdapter(nn.Module):
 
         :param dim_tokens_enc: Dimension of tokens coming from encoder
         """
-        #print(dim_tokens_enc)
 
         # Set up activation postprocessing layers
         if isinstance(dim_tokens_enc, int):

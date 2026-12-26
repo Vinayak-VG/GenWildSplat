@@ -12,102 +12,10 @@
 # --------------------------------------------------------
 import numpy as np
 import torch
-from typing import Callable, Iterable, Optional
-from torch.utils.data import DataLoader, Dataset, DistributedSampler, IterableDataset, Sampler, BatchSampler
+from typing import Optional
+from torch.utils.data import DistributedSampler, Sampler, BatchSampler
 import random
 
-def custom_collate_fn(batch):
-    """
-    Custom collate function to handle variable batch sizes
-    
-    Args:
-        batch: A list where each element could be either:
-            - A single tuple (idx, num_images, ...)
-            - A list of tuples [(idx1, num_images1, ...), (idx2, num_images2, ...)]
-    """
-    # If batch contains lists (variable batch size case)
-    breakpoint()
-    if isinstance(batch[0], list):
-        # Flatten the batch
-        flattened = []
-        for item in batch:
-            flattened.extend(item)
-        batch = flattened
-    
-    # Now batch is a list of tuples, process normally
-    return torch.utils.data.default_collate(batch)
-
-class BatchedRandomSampler:
-    """Random sampling under a constraint: each sample in the batch has the same feature,
-    which is chosen randomly from a known pool of 'features' for each batch.
-
-    For instance, the 'feature' could be the image aspect-ratio.
-
-    The index returned is a tuple (sample_idx, feat_idx).
-    This sampler ensures that each series of `batch_size` indices has the same `feat_idx`.
-    """
-
-    def __init__(
-        self, dataset, batch_size, num_context_views, min_patch_num=20, max_patch_num=32, world_size=1, rank=0, drop_last=True
-    ):
-        self.batch_size = batch_size
-        self.num_context_views = num_context_views
-
-        self.len_dataset = N = len(dataset)
-        self.total_size = round_by(N, batch_size * world_size) if drop_last else N
-        self.min_patch_num = min_patch_num
-        self.max_patch_num = max_patch_num
-        assert (
-            world_size == 1 or drop_last
-        ), "must drop the last batch in distributed mode"
-
-        # distributed sampler
-        self.world_size = world_size
-        self.rank = rank
-        self.epoch = None
-
-    def __len__(self):
-
-
-        return self.total_size // self.world_size
-
-    def set_epoch(self, epoch):
-        self.epoch = epoch
-
-    def __iter__(self):
-        # prepare RNG
-        if self.epoch is None:
-            assert (
-                self.world_size == 1 and self.rank == 0
-            ), "use set_epoch() if distributed mode is used"
-            seed = int(torch.empty((), dtype=torch.int64).random_().item())
-        else:
-            seed = self.epoch + 777
-        rng = np.random.default_rng(seed=seed)
-        
-        # random indices (will restart from 0 if not drop_last)
-        sample_idxs = np.arange(self.total_size)
-        rng.shuffle(sample_idxs)
-        
-        # random feat_idxs (same across each batch)
-        n_batches = (self.total_size + self.batch_size - 1) // self.batch_size
-        num_imgs = rng.integers(low=2, high=self.num_context_views, size=n_batches)
-        # num_imgs = (np.ones(n_batches) * self.num_context_views).astype(np.int64) # same number of context views for each batch
-        num_imgs = np.broadcast_to(num_imgs[:, None], (n_batches, self.batch_size))
-        num_imgs = num_imgs.ravel()[: self.total_size]
-
-        # put them together
-        idxs = np.c_[sample_idxs, num_imgs]  # shape = (total_size, 2)
-
-        # Distributed sampler: we select a subset of batches
-        # make sure the slice for each node is aligned with batch_size
-        size_per_proc = self.batch_size * (
-            (self.total_size + self.world_size * self.batch_size - 1)
-            // (self.world_size * self.batch_size)
-        )
-        idxs = idxs[self.rank * size_per_proc : (self.rank + 1) * size_per_proc]
-
-        yield from (tuple(idx) for idx in idxs)
 
 class DynamicBatchSampler(Sampler):
     """
@@ -261,6 +169,7 @@ class DynamicDistributedSampler(DistributedSampler):
         self.image_num = image_num
         self.ps_h = ps_h
 
+
 class MixedBatchSampler(BatchSampler):
     """Sample one batch from a selected dataset with given probability.
     Compatible with datasets at different resolution
@@ -305,27 +214,13 @@ class MixedBatchSampler(BatchSampler):
             )
             self.src_batch_samplers.append(batch_sampler)
         
-        # self.src_batch_samplers = [
-        #     BatchedRandomSampler(
-        #         ds,
-        #         num_context_views=ds.cfg.view_sampler.num_context_views,
-        #         world_size=self.world_size,
-        #         rank=self.rank,
-        #         batch_size=self.batch_size,
-        #         drop_last=self.drop_last,
-        #     )
-        #     for ds in self.src_dataset_ls
-        # ]
         # set epoch here
         print("Setting epoch for all underlying BatchedRandomSamplers")
-        # for sampler in self.src_batch_samplers:
-        #     sampler.set_epoch(0)
         self.raw_batches = [
             list(bs) for bs in self.src_batch_samplers
         ]  # index in original dataset
         self.n_batches = [len(b) for b in self.raw_batches]
         self.n_total_batch = sum(self.n_batches)
-        # print("Total batch num is ", self.n_total_batch)
         # sampling probability
         if prob is None:
             # if not given, decide by dataset length
@@ -368,7 +263,3 @@ class MixedBatchSampler(BatchSampler):
     def __len__(self):
         return self.n_total_batch
 
-def round_by(total, multiple, up=False):
-    if up:
-        total = total + multiple - 1
-    return (total // multiple) * multiple

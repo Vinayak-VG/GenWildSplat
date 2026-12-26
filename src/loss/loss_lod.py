@@ -2,7 +2,6 @@ from dataclasses import dataclass
 
 import torch
 import torch.nn.functional as F
-from einops import rearrange
 from jaxtyping import Float
 from lpips import LPIPS
 from torch import Tensor
@@ -19,11 +18,13 @@ class LossLODCfg:
     mse_weight: float
     lpips_weight: float
 
+
 @dataclass
 class LossLODCfgWrapper:
     lod: LossLODCfg
 
 WEIGHT_LEVEL_MAPPING = {0: 0.1, 1: 0.1, 2: 0.2, 3: 0.6}
+
 
 class LossLOD(Loss[LossLODCfg, LossLODCfgWrapper]):
     lpips: LPIPS
@@ -42,7 +43,6 @@ class LossLOD(Loss[LossLODCfg, LossLODCfgWrapper]):
         global_step: int,
     ) -> Float[Tensor, ""]:
         image = batch["target"]["image"]
-        # breakpoint()
         def mse_loss(x, y):
             delta = x - y
             return torch.nan_to_num((delta**2).mean().mean(), nan=0.0, posinf=0.0, neginf=0.0)
@@ -50,10 +50,6 @@ class LossLOD(Loss[LossLODCfg, LossLODCfgWrapper]):
         lod_rendering = prediction.lod_rendering
         loss = 0.0
         for level in lod_rendering.keys():
-            # level_weight
-            # breakpoint()
-            # if level != 3:
-            #     continue
             rendered_imgs = lod_rendering[level]['rendered_imgs'].flatten(0, 1)
             _h, _w = rendered_imgs.shape[2:]
             resized_image = F.interpolate(image.clone().flatten(0, 1), size=(_h, _w), mode='bilinear', align_corners=False)

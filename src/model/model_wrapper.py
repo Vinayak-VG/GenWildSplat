@@ -1,236 +1,40 @@
 from dataclasses import dataclass
 from pathlib import Path
 import gc
-import random
-from typing import Literal, Optional, Protocol, runtime_checkable, Any
+from typing import Literal, Optional
 
-import moviepy.editor as mpy
 import torch
-import torchvision
 import wandb
-from einops import pack, rearrange, repeat
+from einops import rearrange
 
 from lightning.pytorch import LightningModule
 from lightning.pytorch.loggers.wandb import WandbLogger
 from lightning.pytorch.utilities import rank_zero_only
 from tabulate import tabulate
-from torch import Tensor, nn, optim
+from torch import Tensor, nn
 import torch.nn.functional as F
 
-from loss.loss_lpips import LossLpips
-from loss.loss_mse import LossMse
-from model.encoder.vggt.utils.pose_enc import pose_encoding_to_extri_intri
-
 from ..loss.loss_distill import DistillLoss
-from src.utils.render import generate_path
 from src.utils.point import get_normal_map
 
-from ..loss.loss_huber import HuberLoss, extri_intri_to_pose_encoding
+from ..loss.loss_huber import HuberLoss
 
-from torchvision import transforms
 from ..dataset.data_module import get_data_shim
 from ..dataset.types import BatchedExample
 from ..evaluation.metrics import compute_lpips, compute_psnr, compute_ssim, abs_relative_difference, delta1_acc
 from ..global_cfg import get_cfg
 from ..loss import Loss
-from ..loss.loss_point import Regr3D
-from ..loss.loss_ssim import ssim
 from ..misc.benchmarker import Benchmarker
-from ..misc.cam_utils import update_pose, get_pnp_pose, rotation_6d_to_matrix
+from ..misc.cam_utils import rotation_6d_to_matrix
 from ..misc.image_io import prep_image, save_image, save_video
-from ..misc.LocalLogger import LOG_PATH, LocalLogger
 from ..misc.nn_module_tools import convert_to_buffer
 from ..misc.step_tracker import StepTracker
-from ..misc.utils import inverse_normalize, vis_depth_map, confidence_map, get_overlap_tag
+from ..misc.utils import inverse_normalize, vis_depth_map, get_overlap_tag
 from ..visualization.annotation import add_label
-from ..visualization.camera_trajectory.interpolation import (
-    interpolate_extrinsics,
-    interpolate_intrinsics,
-)
-from ..visualization.camera_trajectory.wobble import (
-    generate_wobble,
-    generate_wobble_transformation,
-)
-from ..visualization.color_map import apply_color_map_to_image
 from ..visualization.layout import add_border, hcat, vcat
-from .decoder.decoder import Decoder, DepthRenderingMode
-from .encoder import Encoder
-from .encoder.visualization.encoder_visualizer import EncoderVisualizer
-from .ply_export import export_ply
-import psutil, os, torch, time
-import math
-import torch
-import torchvision.transforms as T
-from PIL import Image
-import os
-import sys
-from contextlib import contextmanager
+from .decoder.decoder import DepthRenderingMode
 from lpips import LPIPS
-from src.misc.nn_module_tools import convert_to_buffer
 
-@contextmanager
-def suppress_stdout_stderr():
-    """Suppress stdout and stderr (for progress bars that write directly)."""
-    with open(os.devnull, "w") as devnull:
-        old_stdout = sys.stdout
-        old_stderr = sys.stderr
-        sys.stdout = devnull
-        sys.stderr = devnull
-        try:
-            yield
-        finally:
-            sys.stdout = old_stdout
-            sys.stderr = old_stderr
-
-def penalize_outside_range(tensor, lower_bound=0.0, upper_bound=1.0):
-    error = 0
-    below_lower_bound = tensor[tensor < lower_bound]
-    above_upper_bound = tensor[tensor > upper_bound]
-    if below_lower_bound.numel():
-        error += torch.mean((below_lower_bound - lower_bound) ** 2)
-    if above_upper_bound.numel():
-        error += torch.mean((above_upper_bound - upper_bound) ** 2)
-    return error
-
-def eval_sh_point(n, env):
-    '''
-    Computes lighting from eq.(3) in:
-    An Efficient Representation for Irradiance Environment Maps by Ravi Ramamoorthi
-    https://cseweb.ucsd.edu/~ravir/papers/envmap/envmap.pdf.
-
-    This function evaluates the SH value for a point, used to lit an object with a single point from the environment map.
-
-    Args: (N_samples, N, 3, 9)
-       n - Normal vector, [B, 3] or [W, H, 3]
-       env - Vector with SH coefficients, [3x9] or [B, 3, 9]
-
-    Outputs:
-       Evaluated SH value for the given normal vector, [B, 3] or [W, H, 3]
-    '''
-    
-    c1 = 0.282095
-    c2 = 0.488603
-    c3 = 1.092548
-    c4 = 0.315392
-    c5 = 0.546274
-    
-    c = env
-    if len(c.shape)==1:
-        c=c.unsqueeze(0) #expand for batch
-    if c.shape[1]!=9: # by default we need transpose, but just a check
-        c=torch.transpose(c, -1, -2)
-
-    x, y, z = n[:, :, 0, None], n[:, :, 1, None], n[:, :, 2, None]
-
-    irradiance = (
-        c[:, :, 0] * c1 +
-        c[:, :, 1] * c2*y +
-        c[:, :, 2] * c2*z +
-        c[:, :, 3] * c2*x +
-        c[:, :, 4] * c3*x*y +
-        c[:, :, 5] * c3*y*z +
-        c[:, :, 6] * c4*(3*z*z-1) +
-        c[:, :, 7] * c3*x*z +
-        c[:, :, 8] * c5*(x*x-y*y)
-    )
-
-    return irradiance
-
-def compute_sh_gauss_losses(transfer_sh, environment_sh):
-    pass
-
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
-
-class BCEDiceLoss(nn.Module):
-    def __init__(self, alpha=0.7, beta=0.3, smooth=1e-6, pos_weight=None):
-        """
-        alpha: weight for BCEWithLogitsLoss
-        beta:  weight for Dice loss
-        smooth: numerical stability for Dice
-        pos_weight: optional class balancing for BCE (torch.Tensor or float)
-        """
-        super().__init__()
-        self.alpha = float(alpha)
-        self.beta = float(beta)
-        self.smooth = float(smooth)
-        self.bce = nn.BCEWithLogitsLoss(pos_weight=pos_weight)  # binary case
-
-    @staticmethod
-    def _ensure_shape(logits, targets):
-        """
-        Normalize inputs to shapes:
-        - logits: (B, 1, V, H, W) or (B, 1, H, W)
-        - targets: (B, 1, V, H, W) or (B, 1, H, W)
-        Accepts the following input shapes and converts accordingly:
-        - (B, V, H, W) or (B, V, H, W, 1)
-        - (B, H, W) or (B, H, W, 1)
-        - (B, 1, H, W)
-        - (B, 1, V, H, W)
-        """
-        # If targets are int/long, cast to float
-        if targets.dtype != torch.float32 and targets.dtype != torch.float64 and targets.dtype != torch.float16:
-            targets = targets.float()
-
-        # Squeeze last dim if it's a singleton channel at the end
-        if logits.dim() == 5 and logits.shape[-1] == 1:
-            logits = logits.squeeze(-1)  # (B, V, H, W)
-        if targets.dim() == 5 and targets.shape[-1] == 1:
-            targets = targets.squeeze(-1)  # (B, V, H, W)
-
-        # Handle (B, H, W)
-        if logits.dim() == 3:
-            logits = logits.unsqueeze(1)  # (B, 1, H, W)
-        if targets.dim() == 3:
-            targets = targets.unsqueeze(1)  # (B, 1, H, W)
-
-        # Handle (B, V, H, W) -> put channel at dim=1
-        if logits.dim() == 4 and logits.shape[1] != 1:
-            # Assume (B, V, H, W)
-            logits = logits.unsqueeze(1)  # (B, 1, V, H, W)
-        if targets.dim() == 4 and targets.shape[1] != 1:
-            targets = targets.unsqueeze(1)  # (B, 1, V, H, W)
-
-        # Now logits/targets are either (B, 1, H, W) or (B, 1, V, H, W)
-        return logits, targets
-
-    def dice_loss(self, logits, targets):
-        """
-        Computes soft Dice on the same normalized shapes.
-        Reductions:
-          - if shape is (B, 1, H, W): sum over H,W
-          - if shape is (B, 1, V, H, W): sum over V,H,W
-        """
-        logits, targets = self._ensure_shape(logits, targets)
-        probs = torch.sigmoid(logits)
-
-        if probs.dim() == 4:
-            # (B, 1, H, W)
-            dims = (1, 2, 3)
-        elif probs.dim() == 5:
-            # (B, 1, V, H, W)
-            dims = (1, 2, 3, 4)
-        else:
-            raise ValueError(f"Unexpected tensor dim for dice: {probs.shape}")
-
-        intersection = (probs * targets).sum(dim=dims)
-        union = probs.sum(dim=dims) + targets.sum(dim=dims)
-        dice = (2.0 * intersection + self.smooth) / (union + self.smooth)
-        return 1.0 - dice.mean()
-
-    def forward(self, logits, targets):
-        """
-        logits: raw logits shaped (B,V,H,W), (B,V,H,W,1), (B,1,H,W), (B,1,V,H,W), or (B,H,W)
-        targets: same shape semantics as logits, binary {0,1}
-        Returns: alpha * BCEWithLogits + beta * Dice
-        """
-        logits, targets = self._ensure_shape(logits, targets)
-
-        # BCEWithLogitsLoss expects (N, C, ...) and targets same shape
-        bce_loss = self.bce(logits, targets)
-        dice_loss = self.dice_loss(logits, targets)
-        return self.alpha * bce_loss + self.beta * dice_loss
 
 class BCETverskyLoss(nn.Module):
     """
@@ -272,6 +76,7 @@ class BCETverskyLoss(nn.Module):
 
         # Combine BCE and Tversky losses
         return self.alpha_bce * bce_loss + self.beta_tv * tv_loss
+
 
 @dataclass
 class OptimizerCfg:
@@ -386,7 +191,6 @@ class ModelWrapper(LightningModule):
         
     def training_step(self, batch, batch_idx):
         # combine batch from different dataloaders
-        # torch.cuda.empty_cache()
         if isinstance(batch, list):
             batch_combined = None
             for batch_per_dl in batch:
@@ -411,7 +215,7 @@ class ModelWrapper(LightningModule):
         occlusion_image = (batch["context"]["occlusion_image"] + 1) / 2 if batch["context"]["occlusion_image"] is not None else None
         occlusion_mask = (batch["context"]["occlusion_mask"] + 1) / 2 if batch["context"]["occlusion_mask"] is not None else None
         
-        # Run the model.
+        # Run the model. After occlusion_start_step, train on the synthetically occluded images.
         visualization_dump = None
         if self.train_cfg.occlusion_start_step < self.global_step:
             encoder_output, output = self.model(occlusion_image, self.global_step, visualization_dump=visualization_dump, target_lgt_info=occlusion_image, context_images_orig=occlusion_mask, oth_fldr_image=context_image)
@@ -430,6 +234,7 @@ class ModelWrapper(LightningModule):
         target_gt = (batch["context"]["image"] + 1) / 2
 
         if self.train_cfg.use_occlusions_masks and self.train_cfg.occlusion_start_step < self.global_step:
+            # Exclude occluded pixels from the reconstruction losses (1 = visible, 0 = occluded).
             if infos["use_seg_map"]:
                 superviser_mask = infos["segmentation_map"]
             else:
@@ -531,7 +336,6 @@ class ModelWrapper(LightningModule):
                 self.log("loss/lpips_albedo", loss_lpips_albedo)
                 total_loss = total_loss + 0 * loss_mse_albedo + 0 * 0.05 * loss_lpips_albedo
 
-
             if infos["segmentation_map"] is not None and self.train_cfg.occlusion_start_step < self.global_step:
                 # Need to consider for Batch size > 1
                 segmentation_map = infos["segmentation_map_logits"]
@@ -604,7 +408,6 @@ class ModelWrapper(LightningModule):
                 self.global_step,
                 target_lgt_info=(batch["target"]["image"]+1)/2
             )[0]
-        # export_ply(gaussians.means[0], gaussians.scales[0], gaussians.rotations[0], gaussians.harmonics[0], gaussians.opacities[0], Path("gaussians.ply"))
         # align the target pose
         if self.test_cfg.align_pose:
             output = self.test_step_align(batch, gaussians)
@@ -708,8 +511,6 @@ class ModelWrapper(LightningModule):
                         batch["target"]["near"],
                         batch["target"]["far"],
                         (h, w),
-                        # cam_rot_delta=cam_rot_delta,
-                        # cam_trans_delta=cam_trans_delta,
                     )
 
                     # Compute and log loss.
@@ -779,7 +580,6 @@ class ModelWrapper(LightningModule):
         num_target_views = batch["target"]["extrinsics"].shape[1]
         rgb_pred = output.color[0].float()
         depth_pred = vis_depth_map(output.depth[0])
-
 
         # Compute validation metrics.
         rgb_gt = (batch["context"]["image"][0].float() + 1) / 2
@@ -877,16 +677,12 @@ class ModelWrapper(LightningModule):
         rgb_gt_orig_norm = normalize_image_group(rgb_gt_orig, "individual") if rgb_gt_orig is not None else None
         rgb_gt_occlusion_norm = normalize_image_group(rgb_gt_occlusion, "individual") if rgb_gt_occlusion is not None else None
         rgb_gt_mask_norm = normalize_image_group(rgb_gt_mask, "individual") if rgb_gt_mask is not None else None
-        # rgb_gt_norm = normalize_image_group(rgb_gt, "individual")  # RGB images should preserve original scale
-        # rgb_pred_norm = normalize_image_group(rgb_pred, "individual")
         if rgb_gt_segmentation is not None:
             rgb_gt_segmentation_norm = normalize_image_group(rgb_gt_segmentation, "individual")
             rgb_gt_segmentation_logits_norm = normalize_image_group(rgb_gt_segmentation_logits, "individual")
         else:
             rgb_gt_segmentation_norm = None
             rgb_gt_segmentation_logits_norm = None
-        # rgb_gt_norm = normalize_image_group(rgb_gt + rgb_pred, "global")[:len(rgb_gt)]
-        # rgb_pred_norm = normalize_image_group(rgb_gt + rgb_pred, "global")[len(rgb_gt):]
 
         # Convert batch tensors to list of images
         rgb_gt_list = list(rgb_gt)
@@ -904,11 +700,9 @@ class ModelWrapper(LightningModule):
         model_head_depth_pred_norm = safe_normalize_depth(model_head_depth_pred)
         model_depth_pred_norm = safe_normalize_depth(model_depth_pred)
         render_normal_norm = normalize_image_group(render_normal, "individual")  # Normals are already in [0,1]
-        # pred_head_normal_norm = normalize_image_group(pred_head_normal, "individual")
         pred_normal_norm = normalize_image_group(pred_normal, "individual")
 
         comparison_images = []
-        # if rgb_gt_orig_norm is not None:
         comparison_images.append(add_label(vcat(*rgb_pred_norm), "Target (Prediction)"))
         if rgb_gt_segmentation_norm is not None:
             comparison_images.extend([
@@ -943,7 +737,6 @@ class ModelWrapper(LightningModule):
 
         comparison = hcat(*comparison_images)
 
-
         comparison = torch.nn.functional.interpolate(
             comparison.unsqueeze(0), 
             scale_factor=0.5, 
@@ -966,159 +759,6 @@ class ModelWrapper(LightningModule):
 
         gc.collect()
         torch.cuda.empty_cache()
-
-    @rank_zero_only
-    def render_video_wobble(self, batch: BatchedExample) -> None:
-        # Two views are needed to get the wobble radius.
-        _, v, _, _ = batch["context"]["extrinsics"].shape
-        if v != 2:
-            return
-
-        def trajectory_fn(t):
-            origin_a = batch["context"]["extrinsics"][:, 0, :3, 3]
-            origin_b = batch["context"]["extrinsics"][:, 1, :3, 3]
-            delta = (origin_a - origin_b).norm(dim=-1)
-            extrinsics = generate_wobble(
-                batch["context"]["extrinsics"][:, 0],
-                delta * 0.25,
-                t,
-            )
-            intrinsics = repeat(
-                batch["context"]["intrinsics"][:, 0],
-                "b i j -> b v i j",
-                v=t.shape[0],
-            )
-            return extrinsics, intrinsics
-
-        return self.render_video_generic(batch, trajectory_fn, "wobble", num_frames=60)
-
-    @rank_zero_only
-    def render_video_interpolation(self, batch: BatchedExample) -> None:
-        _, v, _, _ = batch["context"]["extrinsics"].shape
-
-        def trajectory_fn(t):
-            extrinsics = interpolate_extrinsics(
-                batch["context"]["extrinsics"][0, 0],
-                (
-                    batch["context"]["extrinsics"][0, 1]
-                    if v == 2
-                    else batch["target"]["extrinsics"][0, 0]
-                ),
-                t,
-            )
-            intrinsics = interpolate_intrinsics(
-                batch["context"]["intrinsics"][0, 0],
-                (
-                    batch["context"]["intrinsics"][0, 1]
-                    if v == 2
-                    else batch["target"]["intrinsics"][0, 0]
-                ),
-                t,
-            )
-            return extrinsics[None], intrinsics[None]
-
-        return self.render_video_generic(batch, trajectory_fn, "rgb")
-
-    @rank_zero_only
-    def render_video_interpolation_exaggerated(self, batch: BatchedExample) -> None:
-        # Two views are needed to get the wobble radius.
-        _, v, _, _ = batch["context"]["extrinsics"].shape
-        if v != 2:
-            return
-
-        def trajectory_fn(t):
-            origin_a = batch["context"]["extrinsics"][:, 0, :3, 3]
-            origin_b = batch["context"]["extrinsics"][:, 1, :3, 3]
-            delta = (origin_a - origin_b).norm(dim=-1)
-            tf = generate_wobble_transformation(
-                delta * 0.5,
-                t,
-                5,
-                scale_radius_with_t=False,
-            )
-            extrinsics = interpolate_extrinsics(
-                batch["context"]["extrinsics"][0, 0],
-                (
-                    batch["context"]["extrinsics"][0, 1]
-                    if v == 2
-                    else batch["target"]["extrinsics"][0, 0]
-                ),
-                t * 5 - 2,
-            )
-            intrinsics = interpolate_intrinsics(
-                batch["context"]["intrinsics"][0, 0],
-                (
-                    batch["context"]["intrinsics"][0, 1]
-                    if v == 2
-                    else batch["target"]["intrinsics"][0, 0]
-                ),
-                t * 5 - 2,
-            )
-            return extrinsics @ tf, intrinsics[None]
-
-        return self.render_video_generic(
-            batch,
-            trajectory_fn,
-            "interpolation_exagerrated",
-            num_frames=300,
-            smooth=False,
-            loop_reverse=False,
-        )
-
-    @rank_zero_only
-    def render_video_generic(
-        self,
-        batch: BatchedExample,
-        trajectory_fn: None,
-        name: str,
-        num_frames: int = 30,
-        smooth: bool = True,
-        loop_reverse: bool = True,
-    ) -> None:
-        # Render probabilistic estimate of scene.
-        encoder_output = self.model.encoder((batch["context"]["image"]+1)/2, self.global_step)
-        gaussians, pred_pose_enc_list = encoder_output.gaussians, encoder_output.pred_pose_enc_list
-
-        t = torch.linspace(0, 1, num_frames, dtype=torch.float32, device=self.device)
-        if smooth:
-            t = (torch.cos(torch.pi * (t + 1)) + 1) / 2
-
-        extrinsics, intrinsics = trajectory_fn(t)
-
-        _, _, _, h, w = batch["context"]["image"].shape
-
-        # TODO: Interpolate near and far planes?
-        near = repeat(batch["context"]["near"][:, 0], "b -> b v", v=num_frames)
-        far = repeat(batch["context"]["far"][:, 0], "b -> b v", v=num_frames)
-        output = self.model.decoder.forward(
-            gaussians, extrinsics, intrinsics, near, far, (h, w), "depth"
-        )
-        images = [
-            vcat(rgb, depth)
-            for rgb, depth in zip(output.color[0], vis_depth_map(output.depth[0]))
-        ]
-
-        video = torch.stack(images)
-        video = (video.clip(min=0, max=1) * 255).type(torch.uint8).cpu().numpy()
-        if loop_reverse:
-            video = pack([video, video[::-1][1:-1]], "* c h w")[0]
-        visualizations = {
-            f"video/{name}": wandb.Video(video[None], fps=30, format="mp4")
-        }
-            
-        # Since the PyTorch Lightning doesn't support video logging, log to wandb directly.
-        try:
-            wandb.log(visualizations)
-        except Exception:
-            assert isinstance(self.logger, LocalLogger)
-            for key, value in visualizations.items():
-                tensor = value._prepare_video(value.data)
-                clip = mpy.ImageSequenceClip(list(tensor), fps=30)
-                dir = LOG_PATH / key
-                dir.mkdir(exist_ok=True, parents=True)
-                clip.write_videofile(
-                    str(dir / f"{self.global_step:0>6}.mp4"), logger=None
-                )
 
     def print_preview_metrics(self, metrics: dict[str, float | Tensor], methods: list[str] | None = None, overlap_tag: str | None = None) -> None:
         if getattr(self, "running_metrics", None) is None:

@@ -4,16 +4,12 @@
 # This source code is licensed under the license found in the
 # LICENSE file in the root directory of this source tree.
 
-
 # Inspired by https://github.com/DepthAnything/Depth-Anything-V2
 
-
-import os
-from typing import List, Dict, Tuple, Union
+from typing import List, Tuple, Union
 
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 from .head_act import activate_head
 from .utils import create_uv_grid, position_grid_to_embed
 
@@ -216,7 +212,6 @@ class DPTHead(nn.Module):
         dpt_idx = 0
         
         for layer_idx in self.intermediate_layer_idx:
-            # x = aggregated_tokens_list[layer_idx][:, :, patch_start_idx:]
             if len(aggregated_tokens_list) > 10:
                 x = aggregated_tokens_list[layer_idx][:, :, patch_start_idx:]
             else:
@@ -307,7 +302,6 @@ class DPTHead(nn.Module):
 
         out = self.scratch.output_conv1(out)
         return out
-
 
 ################################################################################
 # Modules

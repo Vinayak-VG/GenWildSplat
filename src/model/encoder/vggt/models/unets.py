@@ -9,17 +9,13 @@
 "Elucidating the Design Space of Diffusion-Based Generative Models"."""
 
 import numpy as np
-import torch,pdb
+import torch
 from torch.nn.functional import silu
 import torch.nn.functional as F
-import time
-#from resnet import resnet34
 import torch.nn as nn
 #----------------------------------------------------------------------------
 # Unified routine for initializing weights and biases.
 
-#encoder.cuda()
-#encoder(torch.randn(10, 3, 128, 128).float().cuda())
 
 def weight_init(shape, mode, fan_in, fan_out):
     if mode == 'xavier_uniform': return np.sqrt(6 / (fan_in + fan_out)) * (torch.rand(*shape) * 2 - 1)
@@ -30,6 +26,7 @@ def weight_init(shape, mode, fan_in, fan_out):
 
 #----------------------------------------------------------------------------
 # Fully-connected layer.
+
 
 class Linear(torch.nn.Module):
     def __init__(self, in_features, out_features, bias=True, init_mode='kaiming_normal', init_weight=1, init_bias=0):
@@ -48,6 +45,7 @@ class Linear(torch.nn.Module):
 
 #----------------------------------------------------------------------------
 # Convolutional layer with optional up/downsampling.
+
 
 class Conv2d(torch.nn.Module):
     def __init__(self,
@@ -95,6 +93,7 @@ class Conv2d(torch.nn.Module):
 #----------------------------------------------------------------------------
 # Group normalization.
 
+
 class GroupNorm(torch.nn.Module):
     def __init__(self, num_channels, num_groups=32, min_channels_per_group=4, eps=1e-5):
         super().__init__()
@@ -111,6 +110,7 @@ class GroupNorm(torch.nn.Module):
 # Attention weight computation, i.e., softmax(Q^T * K).
 # Performs all computation using FP32, but uses the original datatype for
 # inputs/outputs/gradients to conserve memory.
+
 
 class AttentionOp(torch.autograd.Function):
     @staticmethod
@@ -131,6 +131,7 @@ class AttentionOp(torch.autograd.Function):
 # Unified U-Net block with optional up/downsampling and self-attention.
 # Represents the union of all features employed by the DDPM++, NCSN++, and
 # ADM architectures.
+
 
 class UNetBlock(torch.nn.Module):
     def __init__(self,
@@ -191,6 +192,7 @@ class UNetBlock(torch.nn.Module):
 #----------------------------------------------------------------------------
 # Timestep embedding used in the DDPM++ and ADM architectures.
 
+
 class PositionalEmbedding(torch.nn.Module):
     def __init__(self, num_channels, max_positions=10000, endpoint=False):
         super().__init__()
@@ -211,6 +213,7 @@ class PositionalEmbedding(torch.nn.Module):
 # "Score-Based Generative Modeling through Stochastic Differential
 # Equations". Equivalent to the original implementation by Song et al.,
 # available at https://github.com/yang-song/score_sde_pytorch
+
 
 class UNet(torch.nn.Module):
     def __init__(self,
@@ -282,37 +285,6 @@ class UNet(torch.nn.Module):
         self.register_buffer('pos_embed', pos_embed)
 
         self.light_encoder = nn.Sequential(nn.Linear(cout, cout), nn.SiLU(), nn.Linear(cout, light_embed_dim))
-
-        # self.light_decoder = nn.Sequential(nn.Linear(16, emb_channels), nn.SiLU(), nn.Linear(emb_channels, emb_channels))
-        # block_kwargs['emb_channels'] = emb_channels
-        # # Decoder.
-        # self.dec = torch.nn.ModuleDict()
-        # for level, (mult, num_blocks) in reversed(list(enumerate(zip(channel_mult, num_blocks_list)))):
-        #     res = img_resolution >> level
-        #     if level == len(channel_mult) - 1:
-        #         self.dec[f'{res}x{res}_in0'] = UNetBlock(in_channels=cout, out_channels=cout, attention=True, **block_kwargs)
-        #         self.dec[f'{res}x{res}_in1'] = UNetBlock(in_channels=cout, out_channels=cout, **block_kwargs)
-        #     else:
-        #         self.dec[f'{res}x{res}_up'] = UNetBlock(in_channels=cout, out_channels=cout, up=True, **block_kwargs)
-        #     if len(skips) > 0:
-        #         skip = skips.pop()
-        #     else:
-        #         skip = 0
-        #     for idx in range(num_blocks + 1):
-        #         cin = cout + skip
-        #         cout = model_channels * mult
-        #         attn = (idx == num_blocks and res in attn_resolutions)
-        #         self.dec[f'{res}x{res}_block{idx}'] = UNetBlock(in_channels=cin, out_channels=cout, attention=attn, **block_kwargs)
-        # self.final = nn.Sequential(GroupNorm(num_channels=cout, eps=1e-6), nn.SiLU(), Conv2d(in_channels=cout, out_channels=out_channels, kernel=3))
-
-    def update_affine_scale(self, affine_scale):
-        for layer in self.enc.values():
-            if isinstance(layer, UNetBlock):
-                layer.affine_scale = affine_scale
-
-        for layer in self.dec.values():
-            if isinstance(layer, UNetBlock):
-                layer.affine_scale = affine_scale
 
     def forward(self, input, run_encoder=True):
         if run_encoder:

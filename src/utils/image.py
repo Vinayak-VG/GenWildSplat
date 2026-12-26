@@ -160,6 +160,7 @@ def load_images(folder_or_list, size, square_ok=False, verbose=True, rotate_cloc
         print(f" (Found {len(imgs)} images)")
     return imgs
 
+
 def process_image(img_path):
     img = Image.open(img_path)
     if img.mode == 'RGBA':
@@ -174,7 +175,6 @@ def process_image(img_path):
         new_width = 448
         new_height = int(height * (new_width / width))
     img = img.resize((new_width, new_height))
-    # img = img.resize((476, 266))
     # Center crop
     left = (new_width - 448) // 2
     top = (new_height - 448) // 2

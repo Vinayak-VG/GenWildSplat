@@ -8,14 +8,11 @@
 # the forward function also takes as input a dictionnary img_info with key "height" and "width"
 # for PixelwiseTask, the output will be of dimension B x num_channels x H x W
 # --------------------------------------------------------
-from einops import rearrange
 from typing import List
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from .dpt_block import DPTOutputAdapter, Interpolate, make_fusion_block
 from src.model.encoder.vggt.heads.dpt_head import DPTHead
-from .head_modules import UnetExtractor, AppearanceTransformer, _init_weights
 from .postprocess import postprocess
 
 
@@ -37,7 +34,7 @@ class VGGT_DPT_GS_Head(DPTHead):
         super().__init__(dim_in, patch_size, output_dim, activation, conf_activation, features, out_channels, intermediate_layer_idx, pos_embed, feature_only, down_ratio)
         
         head_features_1 = 128
-        head_features_2 = 128# if output_dim > 50 else 32 # sh=0, head_features_2 = 32; sh=4, head_features_2 = 128
+        head_features_2 = 128
         self.lumigauss_model = lumigauss_model
         self.input_merger = nn.Sequential(
             nn.Conv2d(3, head_features_2, 7, 1, 3),
@@ -52,21 +49,20 @@ class VGGT_DPT_GS_Head(DPTHead):
 
         if self.lumigauss_model:
             self.radiance_transfer_head = nn.Sequential(
-                    nn.Conv2d(head_features_1,# + 3,
+                    nn.Conv2d(head_features_1,
                                head_features_2, kernel_size=3, stride=1, padding=1),
                     nn.ReLU(inplace=True),
                     nn.Conv2d(head_features_2, 25, kernel_size=1, stride=1, padding=0),
                 )
             
             self.albedo_head = nn.Sequential(
-                    nn.Conv2d(head_features_1,# + 587,
+                    nn.Conv2d(head_features_1,
                                head_features_2, kernel_size=3, stride=1, padding=1),
                     nn.ReLU(inplace=True),
                     nn.Conv2d(head_features_2, 3, kernel_size=1, stride=1, padding=0),
                 )
         
     def forward(self, encoder_tokens: List[torch.Tensor], pts_all, imgs, patch_start_idx: int = 5, image_size=None, conf=None, frames_chunk_size: int = 8, intr_extr_fused=None):
-        # H, W = input_info['image_size']
         B, S, _, H, W = imgs.shape
         image_size = self.image_size if image_size is None else image_size
     
@@ -103,7 +99,6 @@ class VGGT_DPT_GS_Head(DPTHead):
         out = []
         dpt_idx = 0
         for layer_idx in self.intermediate_layer_idx:
-            # x = encoder_tokens[layer_idx][:, :, patch_start_idx:]
             if len(encoder_tokens) > 10:
                 x = encoder_tokens[layer_idx][:, :, patch_start_idx:]
             else:
@@ -134,12 +129,9 @@ class VGGT_DPT_GS_Head(DPTHead):
             out = self._apply_pos_embed(out, W, H)
 
         if self.lumigauss_model:
-            # intr_extr_fused = F.interpolate(intr_extr_fused, size=(H, W), mode='bilinear', align_corners=True)
-            # out_albedo_input = torch.cat((out, intr_extr_fused), dim=1)
             out_albedo_input = out
             albedo = self.albedo_head(out_albedo_input)
 
-            # out_radiance_input = torch.cat((out, pts_all.reshape(-1, pts_all.shape[2], pts_all.shape[3], pts_all.shape[4])), dim=1)
             out_radiance_input = out
             radiance_transfer = self.radiance_transfer_head(out_radiance_input)
 
@@ -178,6 +170,7 @@ class PixelwiseTaskWithDPT(nn.Module):
         if self.postprocess:
             out = self.postprocess(out, self.depth_mode, self.conf_mode)
         return out, interm_feats
+
 
 def create_gs_dpt_head(net, has_conf=False, out_nchan=3, postprocess_func=postprocess):
     """

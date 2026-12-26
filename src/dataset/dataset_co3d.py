@@ -1,4 +1,4 @@
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 import json
 from dataclasses import dataclass
 from functools import cached_property
@@ -9,8 +9,8 @@ import os
 import numpy as np
 import torch
 import torchvision.transforms as tf
-from einops import rearrange, repeat
-from jaxtyping import Float, UInt8
+from einops import repeat
+from jaxtyping import Float
 from PIL import Image
 from torch import Tensor
 from torch.utils.data import Dataset
@@ -38,6 +38,7 @@ CATEGORY = {'train':
     "toyplane", "toytrain", "toytruck", "tv",
     "umbrella", "vase", "wineglass",], 
     'test': ['teddybear']}
+
 
 @dataclass
 class DatasetCo3dCfg(DatasetCfgCommon):
@@ -130,7 +131,6 @@ class DatasetCo3d(Dataset):
         npzpath = os.path.join(self.root, f"{scene_id}/images/frame{frame_id:06d}.npz")
         imgpath = os.path.join(self.root, f"{scene_id}/images/frame{frame_id:06d}.jpg")
         img = Image.open(imgpath)
-        # breakpoint()
         W, H = img.size
         npzdata = np.load(npzpath)
         intri = npzdata['camera_intrinsics']
@@ -206,7 +206,6 @@ class DatasetCo3d(Dataset):
             context_depths = [depth * mask for depth, mask in zip(context_depths, context_masks)]
             target_depths = [depth * mask for depth, mask in zip(target_depths, target_mask)]
 
-
         # Resize the world to make the baseline 1.
         context_extrinsics = extrinsics[context_indices]
         if self.cfg.make_baseline_1:
@@ -225,11 +224,8 @@ class DatasetCo3d(Dataset):
         if self.cfg.relative_pose:
             extrinsics = camera_normalization(extrinsics[context_indices][0:1], extrinsics)
 
-        # self.cfg.rescale_to_1cube = True
         if self.cfg.rescale_to_1cube:
             scene_scale = torch.max(torch.abs(extrinsics[context_indices][:, :3, 3])) # target pose is not included
-            # all_extrinsics = torch.cat([extrinsics[context_indices], extrinsics[target_indices]], dim=0) # [N, 4, 4]
-            # scene_scale = torch.max(torch.abs(all_extrinsics[:, :3, 3]))
             rescale_factor = 1 * scene_scale
             extrinsics[:, :3, 3] /= rescale_factor
 
@@ -242,7 +238,6 @@ class DatasetCo3d(Dataset):
                 "near": self.get_bound("near", len(context_indices)),
                 "far": self.get_bound("far", len(context_indices)),
                 "index": context_indices,
-                # "overlap": overlap,
             },
             "target": {
                 "extrinsics": extrinsics[target_indices],
@@ -266,7 +261,6 @@ class DatasetCo3d(Dataset):
         if self.stage == "train" and self.cfg.augment:
             example = apply_augmentation_shim(example)
 
-        # example_1 = copy.deepcopy(example)
         # world pts
         image_size = example["context"]["image"].shape[2:]
         context_intrinsics = example["context"]["intrinsics"].clone().detach().numpy()
@@ -328,7 +322,6 @@ class DatasetCo3d(Dataset):
             example[key]["valid_mask"] = (torch.ones_like(example[key]["valid_mask"]) * -1).type(torch.int32)
 
         return example
-
 
     def __getitem__(self, index_tuple: tuple) -> dict:
         index, num_context_views, patchsize_h = index_tuple

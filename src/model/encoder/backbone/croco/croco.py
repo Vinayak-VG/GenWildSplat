@@ -7,7 +7,6 @@
 # --------------------------------------------------------
 
 
-
 import torch
 import torch.nn as nn
 torch.backends.cuda.matmul.allow_tf32 = True # for gpu >= Ampere and pytorch >= 1.12
@@ -215,18 +214,6 @@ class CroCoNet(nn.Module):
         
         return x
 
-    def unpatchify(self, x, channels=3):
-        """
-        x: (N, L, patch_size**2 *channels)
-        imgs: (N, 3, H, W)
-        """
-        patch_size = self.patch_embed.patch_size[0]
-        h = w = int(x.shape[1]**.5)
-        assert h * w == x.shape[1]
-        x = x.reshape(shape=(x.shape[0], h, w, patch_size, patch_size, channels))
-        x = torch.einsum('nhwpqc->nchpwq', x)
-        imgs = x.reshape(shape=(x.shape[0], channels, h * patch_size, h * patch_size))
-        return imgs
 
     def forward(self, img1, img2):
         """

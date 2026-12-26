@@ -12,8 +12,6 @@ from einops import rearrange
 from typing import List
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
-# import dust3r.utils.path_to_croco
 from .dpt_block import DPTOutputAdapter
 from .postprocess import postprocess
 
@@ -34,7 +32,6 @@ class DPTOutputAdapter_fix(DPTOutputAdapter):
 
     def forward(self, encoder_tokens: List[torch.Tensor], image_size=None, ray_embedding=None):
         assert self.dim_tokens_enc is not None, 'Need to call init(dim_tokens_enc) function first'
-        # H, W = input_info['image_size']
         image_size = self.image_size if image_size is None else image_size
         H, W = image_size
         # Number of patches in height and width
@@ -59,10 +56,6 @@ class DPTOutputAdapter_fix(DPTOutputAdapter):
         path_3 = self.scratch.refinenet3(path_4, layers[2])
         path_2 = self.scratch.refinenet2(path_3, layers[1])
         path_1 = self.scratch.refinenet1(path_2, layers[0])
-
-        # if ray_embedding is not None:
-        #     ray_embedding = F.interpolate(ray_embedding, size=(path_1.shape[2], path_1.shape[3]), mode='bilinear')
-        #     path_1 = torch.cat([path_1, ray_embedding], dim=1)
 
         # Output head
         out = self.head(path_1)

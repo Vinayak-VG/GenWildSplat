@@ -1,11 +1,10 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from copy import copy, deepcopy
 
-from src.model.encoder.vggt.utils.pose_enc import pose_encoding_to_extri_intri
 from src.model.encoder.vggt.utils.rotation import mat_to_quat
 from src.utils.point import get_normal_map
+
 
 def extri_intri_to_pose_encoding(
     extrinsics,
@@ -51,9 +50,6 @@ def extri_intri_to_pose_encoding(
         
         quat = mat_to_quat(R)
         # Note the order of h and w here
-        # H, W = image_size_hw
-        # fov_h = 2 * torch.atan((H / 2) / intrinsics[..., 1, 1])
-        # fov_w = 2 * torch.atan((W / 2) / intrinsics[..., 0, 0])
         fov_h = 2 * torch.atan(0.5 / intrinsics[..., 1, 1])
         fov_w = 2 * torch.atan(0.5 / intrinsics[..., 0, 0])
         pose_encoding = torch.cat([T, quat, fov_h[..., None], fov_w[..., None]], dim=-1).float()
@@ -68,6 +64,7 @@ def huber_loss(x, y, delta=1.0):
     abs_diff = diff.abs()
     flag = (abs_diff <= delta).to(diff.dtype)
     return flag * 0.5 * diff**2 + (1 - flag) * delta * (abs_diff - 0.5 * delta)
+
 
 class DistillLoss(nn.Module):
     def __init__(self, delta=1.0, gamma=0.6, weight_pose=1.0, weight_depth=1.0, weight_normal=1.0):
